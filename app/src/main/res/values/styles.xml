@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Clipy" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/clipy_bg</item>
+        <item name="android:statusBarColor">@color/clipy_bg</item>
+        <item name="android:navigationBarColor">@color/clipy_surface</item>
+        <item name="android:colorAccent">@color/clipy_primary</item>
+    </style>
+
+    <style name="Theme.Clipy.Splash" parent="Theme.Clipy">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+    </style>
+
+    <style name="Theme.Clipy.Translucent" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

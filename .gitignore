@@ -1,0 +1,38 @@
+# Gradle & build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+**/build/
+*.apk
+*.aab
+*.dex
+
+# Local machine configuration
+local.properties
+
+# Android Studio / IntelliJ / IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+
+# Keystores & signing secrets
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+keystore.properties
+
+# OS generated files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Logs
+*.log
+hs_err_pid*
+replay_pid*

@@ -1,0 +1,309 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-feature android:name="android.hardware.bluetooth" android:required="true" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <uses-feature android:name="android.hardware.nfc.hce" android:required="false" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+
+    <!-- Bluetooth Classic & LE Discovery (Android 5-11 legacy + Android 12+) -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+
+    <!-- Offline QR code pairing scanner -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- NFC HCE (instant tag share) & NFC Reader -->
+    <uses-permission android:name="android.permission.NFC" />
+
+    <!-- Keep two-way Bluetooth bridge alive in background -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Capture outgoing calls dialed in Google Dialer on Android 9 (Moto Z2 Force) -->
+    <uses-permission android:name="android.permission.PROCESS_OUTGOING_CALLS" />
+
+    <!-- Optional Remote SIM Call Handoff (enabled ONLY when user turns on Remote Call Host on SIM phone) -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- Optional Contacts lookup inside Clipy Dialer (search, dial & resolve incoming caller names) -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+
+    <!-- Prompt user to disable battery optimization so Clipy stays alive in background -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- Floating bubble ("Display over other apps") for quick access to last 5 numbers -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- Subtle haptic pulse on NameDrop-style send/receive/NFC tap -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Proximity sensor screen-off during earpiece calls (prevents accidental cheek touches) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <application
+        android:name=".ClipyApp"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.Clipy"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Clipy.Splash"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Appears as "Clipy" inside the Android text-selection toolbar (Cut | Copy | Share | Clipy) -->
+        <activity
+            android:name=".ProcessTextActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Clipy.Translucent">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/x-vcard" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/vcard" />
+            </intent-filter>
+        </activity>
+
+        <!-- Transparent helper launched from notification "Copy" button (Android 10+ clipboard focus) -->
+        <activity
+            android:name=".CopyActionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Clipy.Translucent" />
+
+        <!-- Subtle AirDrop-inspired translucent transfer confirmation sheet -->
+        <activity
+            android:name=".DropAnimationActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Clipy.Translucent" />
+
+        <!-- Universal Secure Pairing ("Connect a Device": QR / ClipBridge-only BLE / Code / Optional NFC) -->
+        <activity
+            android:name=".ui.AddDeviceActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="cb" android:host="p" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="clipbridge" android:host="pair" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="cb" android:host="p" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="clipbridge" android:host="pair" />
+            </intent-filter>
+        </activity>
+
+        <!-- Custom Portrait Apple-inspired QR Scanner (fixes sideways ZXing landscape default!) -->
+        <activity
+            android:name=".ui.QrScannerActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:stateNotNeeded="true"
+            android:windowSoftInputMode="stateAlwaysHidden" />
+
+        <!-- Dedicated Trusted Devices Management Screen -->
+        <activity
+            android:name=".ui.TrustedDevicesActivity"
+            android:exported="false" />
+
+        <!-- Remote SIM Dialer (Bluetooth Dial-Bridge: Rapido / ACTION_DIAL tel: -> peer SIM call) -->
+        <activity
+            android:name=".ui.CallBridgeDialerActivity"
+            android:exported="true"
+            android:label="Remote Call"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="stateAlwaysHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="tel" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tel" />
+            </intent-filter>
+        </activity>
+
+        <!-- Full-screen incoming & active call UI (dedicated singleInstance task, just like Google Dialer!) -->
+        <activity
+            android:name=".ui.InCallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="com.clipbridge.app.incall"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:screenOrientation="portrait"
+            android:showOnLockScreen="true"
+            android:turnScreenOn="true" />
+
+        <!-- Telecom InCallService: lets Clipy Dialer become Default Phone App (ROLE_DIALER) safely -->
+        <service
+            android:name=".ClipBridgeInCallService"
+            android:exported="true"
+            android:permission="android.permission.BIND_INCALL_SERVICE"
+            tools:targetApi="23">
+            <meta-data
+                android:name="android.telecom.IN_CALL_SERVICE_UI"
+                android:value="true" />
+            <!-- false = let Android Telecom play the phone's configured ringtone, vibrate, DND & Silent modes! -->
+            <meta-data
+                android:name="android.telecom.IN_CALL_SERVICE_RINGING"
+                android:value="false" />
+            <intent-filter>
+                <action android:name="android.telecom.InCallService" />
+            </intent-filter>
+        </service>
+
+        <!-- Notification Answer / Decline / Hang Up receiver for incoming calls -->
+        <receiver
+            android:name=".InCallActionReceiver"
+            android:exported="false" />
+
+        <!-- Standalone launcher shortcut ("Clipy Dialer") for quick 1-tap handlebar access -->
+        <activity-alias
+            android:name=".ClipyDialerLauncher"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@drawable/ic_dialer_launcher"
+            android:label="Clipy Dialer"
+            android:targetActivity=".ui.CallBridgeDialerActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- HarmonyOS-inspired fluid blob NFC Tap & Share screen (receives ClipBridge MIME & plain text) -->
+        <activity
+            android:name=".ui.NfcTapActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.clipbridge.clip" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- Persistent two-way Bluetooth RFCOMM host/client service with keepalive ping -->
+        <service
+            android:name=".ClipBridgeService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <!-- Draggable floating "Clipy" bubble showing last 5 copied/dialed numbers -->
+        <service
+            android:name=".OverlayService"
+            android:exported="false" />
+
+        <!-- NFC Forum Type 4 Tag emulation (works on Android 9 <-> Android 15/16 without Android Beam!) -->
+        <service
+            android:name=".NfcHceService"
+            android:exported="true"
+            android:permission="android.permission.BIND_NFC_SERVICE">
+            <intent-filter>
+                <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.nfc.cardemulation.host_apdu_service"
+                android:resource="@xml/nfc_hce_apdu_service" />
+        </service>
+
+        <!-- Native outgoing call capture (works reliably on Android 9 Moto Z2 Force, even without SIM) -->
+        <receiver
+            android:name=".OutgoingCallReceiver"
+            android:exported="true">
+            <intent-filter android:priority="1000">
+                <action android:name="android.intent.action.NEW_OUTGOING_CALL" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Optional fallback AccessibilityService for Google Dialer (no internet, dialer packages only) -->
+        <service
+            android:name=".DialerCaptureService"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/dialer_accessibility_config" />
+        </service>
+
+        <!-- Android Quick Settings tile (API 24+) to toggle the Clipy Edge Sidebar from notification shade -->
+        <service
+            android:name=".ClipyTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_sync"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            tools:targetApi="24">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

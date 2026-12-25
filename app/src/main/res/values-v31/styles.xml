@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Clipy.Splash" parent="Theme.Clipy">
+        <item name="android:windowSplashScreenBackground">@color/clipy_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/clipy_splash_icon_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

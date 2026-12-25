@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ClipBridge</string>
+    <string name="accessibility_desc">Captures phone numbers you dial in your Android dialer so ClipBridge can share them offline over Bluetooth or NFC with your authorized devices (only in Send Mode).</string>
+    <string name="nfc_hce_desc">ClipBridge NFC Tag — shares your staged phone number or clip on tap across Android devices without Android Beam.</string>
+</resources>
