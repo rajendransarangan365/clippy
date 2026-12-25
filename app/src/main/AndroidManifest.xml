@@ -49,6 +49,9 @@
     <!-- Proximity sensor screen-off during earpiece calls (prevents accidental cheek touches) -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Show incoming / remote call over lockscreen on Android 14+ -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
     <application
         android:name=".ClipyApp"
         android:allowBackup="false"
@@ -192,6 +195,17 @@
             android:screenOrientation="portrait"
             android:showOnLockScreen="true"
             android:turnScreenOn="true" />
+
+        <!-- Minimal over-lockscreen trampoline for remote SIM calls when screen is locked/off -->
+        <activity
+            android:name=".ui.RemoteCallTrampolineActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:noHistory="true"
+            android:showOnLockScreen="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.Clipy" />
 
         <!-- Telecom InCallService: lets Clipy Dialer become Default Phone App (ROLE_DIALER) safely -->
         <service

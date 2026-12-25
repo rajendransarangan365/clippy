@@ -1,5 +1,22 @@
 # Changelog
 
+## v5.0.0 (`versionCode = 36`, local build) — Complete UI/UX Redesign, Locked-Screen Remote Call & Call-End Sync
+- **Complete UI/UX Redesign (`DesignTokens.kt`, `AppleUiComponents.kt`, `MainActivity.kt`, `colors.xml`):**
+  - Unified Dark (`#090E1B` / `#111827` / `#172235` / `#202D43` / `#3987F6`) and Light (`#F5F7FB` / `#FFFFFF` / `#EDF2F9` / `#1769D2`) themes with System/Light/Dark switcher.
+  - Replaced scattered navigation with 3-destination Bottom Navigation: **Connect** | **History** | **Settings**.
+  - Redesigned **Connect** dashboard: clean header with live status pill, `Your Devices` compact cards with status badges & actions, `+ Add Device`, `Send | Receive` switcher, calm Receive mode card with honest Android clipboard notice, dynamic Clipboard preview card with sensitive masking/reveal toggle, and `Recent Activity` (last 3 + `View All`).
+  - Added dedicated **ACK-verified Send workflow sheet** (content preview, destination selector, sensitive-content warning, spinner waiting for real Protocol v2 `ACK` → `"Successfully sent."` vs `"Unable to send..."`).
+  - Redesigned **History** (`Today` / `Yesterday` / `Previous days`, search, `All`/`Sent`/`Received`/`Failed` filters, Copy/Resend/Details/Delete/Clear).
+  - Reorganized **Settings** into `General`, `Connection`, `Clipboard`, `Privacy & Security`, and `About` (zero decorative switches).
+  - Updated **Add Device** (primary Bluetooth discovery + stop/troubleshooting + optional QR/code/NFC), **Paired Devices** (`TrustedDevicesActivity`), `QrScannerActivity`, and `InCallActivity` to match the unified design system.
+- **Fixed Locked-Screen Remote Calls (Moto Z2 → Vivo X300):**
+  - Added `RemoteCallTrampolineActivity` (`setShowWhenLocked(true)`, `setTurnScreenOn(true)`), screen wake-lock (`ACQUIRE_CAUSES_WAKEUP`), `USE_FULL_SCREEN_INTENT` manifest permission, metadata-only error logging, and high-priority fallback notification.
+- **Fixed Bidirectional Call-End UI Sync:**
+  - Added universal `TelephonyCallback.CallStateListener` (API 31+) / `PhoneStateListener` (API 21–30) directly inside `ClipBridgeService` so `ACTIVE`/`ENDED` sync works even when a device uses the stock OEM dialer (e.g., Vivo X300 `com.android.contacts`).
+  - Wired `handleRemoteIncomingCall("ENDED")` and `handleIncomingDialEnd()` to reset `lastDialActive`, update `lastDialStatus`, and notify `CallBridgeDialerActivity`, which now displays `"Call Ended"` and auto-dismisses after `2.6s`.
+- **Documentation:** Added `PROJECT_AUDIT.md`, `CURRENT_ARCHITECTURE.md`, `REDESIGN_PLAN.md`, `UI_DESIGN_SYSTEM.md`, `BLUETOOTH_PROTOCOL.md`; updated `ARCHITECTURE.md`, `SECURITY.md`, `TESTING.md`, `CHANGELOG.md`.
+- **Verification:** `.\gradlew.bat testDebugUnitTest assembleDebug` — `BUILD SUCCESSFUL`, **32/32 JVM unit tests passing**.
+
 ## v4.4.2 (`versionCode = 24`) — Live Connection Progress & Approval Sync Fix
 - **In-Screen Connection Progress (`AddDeviceActivity.kt`):** Removed abrupt `finish()` calls on **Connect Now** and QR **Codes Match — Trust**; added a live card showing `Connecting…` (with `Retry` / `Go Back`), `Approve <name>?` (`Trust & Connect` / `Reject`), and `Connected` states.
 - **Persisted Pending Approvals (`DeviceRegistry.kt` + `ClipBridgeViewModel.kt`):** Reloaded SQLite `PENDING` devices in `init()` and `getPendingDevices()` so approvals survive restarts and transitions.

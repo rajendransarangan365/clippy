@@ -5,24 +5,45 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.provider.Settings
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
 
 /**
- * Apple-inspired Light/Dark semantic color tokens (system-controlled via UI_MODE_NIGHT_MASK).
- * Matches exact specification:
- *   Light: bg #F5F5F7, surface #FFFFFF, primary #007AFF, text #1D1D1F, sec #86868B, div #E5E5EA
- *   Dark:  bg #000000, surface #1C1C1E, secSurf #2C2C2E, primary #0A84FF, text #FFFFFF, sec #98989D, div #38383A
+ * ClipBridge unified Light/Dark semantic design tokens.
+ *
+ * Dark theme:
+ *   Primary background:  #090E1B
+ *   Secondary background:#111827
+ *   Card background:     #172235
+ *   Elevated surface:    #202D43
+ *   Primary accent:      #3987F6
+ *   Secondary accent:    #61A5FF
+ *   Primary text:        #F5F7FB
+ *   Secondary text:      #9BA9BD
+ *   Success:             #20C997
+ *   Warning:             #F5B942
+ *   Error:               #EF5350
+ *   Divider:             #29364A
+ *
+ * Light theme:
+ *   Background:          #F5F7FB
+ *   Surface:             #FFFFFF
+ *   Elevated surface:    #EDF2F9
+ *   Primary accent:      #1769D2
+ *   Primary text:        #172033
+ *   Secondary text:      #68768A
  */
 data class AppColors(
     val isDark: Boolean,
     val background: Int,
+    val backgroundSecondary: Int,
     val surface: Int,
     val surfaceSecondary: Int,
     val surfaceTranslucent: Int,
     val primary: Int,
+    val secondaryAccent: Int,
     val primaryTint: Int,
     val onPrimary: Int,
     val textPrimary: Int,
@@ -58,50 +79,54 @@ data class AppColors(
 
         fun light() = AppColors(
             isDark = false,
-            background = Color.parseColor("#F5F5F7"),
+            background = Color.parseColor("#F5F7FB"),
+            backgroundSecondary = Color.parseColor("#EDF2F9"),
             surface = Color.parseColor("#FFFFFF"),
-            surfaceSecondary = Color.parseColor("#EFEFF4"),
-            surfaceTranslucent = Color.parseColor("#EBFFFFFF"),
-            primary = Color.parseColor("#007AFF"),
-            primaryTint = Color.parseColor("#18007AFF"),
+            surfaceSecondary = Color.parseColor("#EDF2F9"),
+            surfaceTranslucent = Color.parseColor("#F5FFFFFF"),
+            primary = Color.parseColor("#1769D2"),
+            secondaryAccent = Color.parseColor("#3987F6"),
+            primaryTint = Color.parseColor("#171769D2"),
             onPrimary = Color.WHITE,
-            textPrimary = Color.parseColor("#1D1D1F"),
-            textSecondary = Color.parseColor("#86868B"),
-            textTertiary = Color.parseColor("#AEAEB2"),
-            divider = Color.parseColor("#E5E5EA"),
-            success = Color.parseColor("#28CD41"),
-            successTint = Color.parseColor("#1A28CD41"),
-            warning = Color.parseColor("#FF9500"),
-            warningTint = Color.parseColor("#1AFF9500"),
-            danger = Color.parseColor("#FF3B30"),
-            dangerTint = Color.parseColor("#1AFF3B30"),
-            switchOffTrack = Color.parseColor("#E9E9EA"),
+            textPrimary = Color.parseColor("#172033"),
+            textSecondary = Color.parseColor("#68768A"),
+            textTertiary = Color.parseColor("#93A0B2"),
+            divider = Color.parseColor("#E2E8F2"),
+            success = Color.parseColor("#12A67A"),
+            successTint = Color.parseColor("#1A12A67A"),
+            warning = Color.parseColor("#C98A12"),
+            warningTint = Color.parseColor("#1AC98A12"),
+            danger = Color.parseColor("#D93E3B"),
+            dangerTint = Color.parseColor("#1AD93E3B"),
+            switchOffTrack = Color.parseColor("#D5DCE6"),
             switchThumb = Color.WHITE,
-            rippleRing = Color.parseColor("#007AFF"),
+            rippleRing = Color.parseColor("#1769D2"),
         )
 
         fun dark() = AppColors(
             isDark = true,
-            background = Color.parseColor("#000000"),
-            surface = Color.parseColor("#1C1C1E"),
-            surfaceSecondary = Color.parseColor("#2C2C2E"),
-            surfaceTranslucent = Color.parseColor("#E01C1C1E"),
-            primary = Color.parseColor("#0A84FF"),
-            primaryTint = Color.parseColor("#290A84FF"),
+            background = Color.parseColor("#090E1B"),
+            backgroundSecondary = Color.parseColor("#111827"),
+            surface = Color.parseColor("#172235"),
+            surfaceSecondary = Color.parseColor("#202D43"),
+            surfaceTranslucent = Color.parseColor("#F2111827"),
+            primary = Color.parseColor("#3987F6"),
+            secondaryAccent = Color.parseColor("#61A5FF"),
+            primaryTint = Color.parseColor("#243987F6"),
             onPrimary = Color.WHITE,
-            textPrimary = Color.parseColor("#FFFFFF"),
-            textSecondary = Color.parseColor("#98989D"),
-            textTertiary = Color.parseColor("#636366"),
-            divider = Color.parseColor("#38383A"),
-            success = Color.parseColor("#30D158"),
-            successTint = Color.parseColor("#2630D158"),
-            warning = Color.parseColor("#FF9F0A"),
-            warningTint = Color.parseColor("#26FF9F0A"),
-            danger = Color.parseColor("#FF453A"),
-            dangerTint = Color.parseColor("#26FF453A"),
-            switchOffTrack = Color.parseColor("#39393D"),
-            switchThumb = Color.WHITE,
-            rippleRing = Color.parseColor("#0A84FF"),
+            textPrimary = Color.parseColor("#F5F7FB"),
+            textSecondary = Color.parseColor("#9BA9BD"),
+            textTertiary = Color.parseColor("#6B7B93"),
+            divider = Color.parseColor("#29364A"),
+            success = Color.parseColor("#20C997"),
+            successTint = Color.parseColor("#2420C997"),
+            warning = Color.parseColor("#F5B942"),
+            warningTint = Color.parseColor("#24F5B942"),
+            danger = Color.parseColor("#EF5350"),
+            dangerTint = Color.parseColor("#24EF5350"),
+            switchOffTrack = Color.parseColor("#29364A"),
+            switchThumb = Color.parseColor("#F5F7FB"),
+            rippleRing = Color.parseColor("#3987F6"),
         )
     }
 }
@@ -109,9 +134,7 @@ data class AppColors(
 enum class HeightClass { ULTRA_COMPACT, COMPACT, EXPANDED }
 
 /**
- * Adaptive spacing, corner radii, typography, and component sizes derived strictly
- * from the live window configuration (zero hardcoded screen heights).
- * Targets: 320x568, 360x640 (Moto Z2 Force 16:9), 411x731, 393x852, 450x978 (Vivo X300), 480x960.
+ * Responsive 8dp-grid spacing, 16–20dp corner radii, and restrained typography scale.
  */
 data class LayoutMetrics(
     val widthDp: Int,
@@ -157,23 +180,23 @@ data class LayoutMetrics(
                     heightDp = heightDp,
                     isLandscape = isLandscape,
                     heightClass = heightClass,
-                    screenPadH = if (widthDp <= 340) 10 else 12,
-                    screenPadV = 6,
-                    sectionGap = 8,
-                    cardPadH = 12,
-                    cardPadV = 10,
-                    cardRadius = 14,
-                    buttonHeight = 38,
-                    smallButtonHeight = 32,
-                    headerHeight = 46,
-                    bottomNavHeight = 52,
-                    heroArtSize = 62,
-                    previewMaxLines = 2,
-                    titleSp = 17f,
-                    deviceNameSp = 15.5f,
-                    sectionHeaderSp = 11.5f,
-                    bodySp = 13.5f,
-                    captionSp = 11.5f,
+                    screenPadH = 16,
+                    screenPadV = 8,
+                    sectionGap = 16,
+                    cardPadH = 16,
+                    cardPadV = 12,
+                    cardRadius = 16,
+                    buttonHeight = 44,
+                    smallButtonHeight = 36,
+                    headerHeight = 52,
+                    bottomNavHeight = 60,
+                    heroArtSize = 56,
+                    previewMaxLines = 3,
+                    titleSp = 24f,
+                    deviceNameSp = 16f,
+                    sectionHeaderSp = 13f,
+                    bodySp = 14f,
+                    captionSp = 12f,
                     useHorizontalHero = true,
                     maxContentWidthDp = if (isLandscape) 920 else 560,
                 )
@@ -182,21 +205,21 @@ data class LayoutMetrics(
                     heightDp = heightDp,
                     isLandscape = isLandscape,
                     heightClass = heightClass,
-                    screenPadH = if (widthDp <= 340) 12 else 14,
+                    screenPadH = 16,
                     screenPadV = 8,
-                    sectionGap = 10,
-                    cardPadH = 14,
-                    cardPadV = 12,
-                    cardRadius = 16,
-                    buttonHeight = 42,
-                    smallButtonHeight = 34,
-                    headerHeight = 50,
-                    bottomNavHeight = 56,
-                    heroArtSize = 72,
-                    previewMaxLines = 2,
-                    titleSp = 18.5f,
-                    deviceNameSp = 16.5f,
-                    sectionHeaderSp = 12f,
+                    sectionGap = 16,
+                    cardPadH = 16,
+                    cardPadV = 14,
+                    cardRadius = 18,
+                    buttonHeight = 44,
+                    smallButtonHeight = 36,
+                    headerHeight = 56,
+                    bottomNavHeight = 64,
+                    heroArtSize = 64,
+                    previewMaxLines = 3,
+                    titleSp = 26f,
+                    deviceNameSp = 16f,
+                    sectionHeaderSp = 13f,
                     bodySp = 14f,
                     captionSp = 12f,
                     useHorizontalHero = true,
@@ -207,25 +230,25 @@ data class LayoutMetrics(
                     heightDp = heightDp,
                     isLandscape = isLandscape,
                     heightClass = heightClass,
-                    screenPadH = 18,
+                    screenPadH = 20,
                     screenPadV = 12,
-                    sectionGap = 14,
-                    cardPadH = 18,
+                    sectionGap = 20,
+                    cardPadH = 16,
                     cardPadV = 16,
                     cardRadius = 20,
                     buttonHeight = 48,
-                    smallButtonHeight = 38,
-                    headerHeight = 56,
-                    bottomNavHeight = 62,
-                    heroArtSize = 112,
-                    previewMaxLines = 3,
-                    titleSp = 21f,
-                    deviceNameSp = 18.5f,
-                    sectionHeaderSp = 12.5f,
+                    smallButtonHeight = 40,
+                    headerHeight = 60,
+                    bottomNavHeight = 68,
+                    heroArtSize = 72,
+                    previewMaxLines = 4,
+                    titleSp = 28f,
+                    deviceNameSp = 16f,
+                    sectionHeaderSp = 13f,
                     bodySp = 15f,
                     captionSp = 12.5f,
                     useHorizontalHero = false,
-                    maxContentWidthDp = 600,
+                    maxContentWidthDp = 620,
                 )
             }
         }
@@ -234,6 +257,12 @@ data class LayoutMetrics(
 
 fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 fun Context.dpF(value: Float): Float = value * resources.displayMetrics.density
+
+fun Context.isReducedMotion(): Boolean = try {
+    Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+} catch (_: Throwable) {
+    false
+}
 
 fun roundedRect(
     fillColor: Int,
@@ -261,16 +290,17 @@ fun ovalDrawable(
     }
 }
 
-/** Soft Apple-like press feedback (scale down to 0.97 + slight fade) without harsh bounce. */
+/** Subtle, reduced-motion-aware press feedback (scale 0.985 + slight fade). */
 fun View.attachSoftPress() {
     setOnTouchListener { v, event ->
+        if (v.context.isReducedMotion()) return@setOnTouchListener false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 v.animate()
-                    .scaleX(0.97f)
-                    .scaleY(0.97f)
-                    .alpha(0.86f)
-                    .setDuration(90L)
+                    .scaleX(0.985f)
+                    .scaleY(0.985f)
+                    .alpha(0.88f)
+                    .setDuration(75L)
                     .setInterpolator(DecelerateInterpolator())
                     .start()
             }
@@ -279,8 +309,8 @@ fun View.attachSoftPress() {
                     .scaleX(1f)
                     .scaleY(1f)
                     .alpha(1f)
-                    .setDuration(160L)
-                    .setInterpolator(OvershootInterpolator(0.8f))
+                    .setDuration(130L)
+                    .setInterpolator(DecelerateInterpolator())
                     .start()
             }
         }

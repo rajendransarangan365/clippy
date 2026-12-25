@@ -212,16 +212,16 @@ class AddDeviceActivity : Activity(), NfcAdapter.ReaderCallback {
 
         // Title & Subtitle
         content.addView(TextView(this).apply {
-            text = "Connect a Device"
-            textSize = metrics.titleSp + 5f
+            text = "Add Device"
+            textSize = metrics.titleSp
             typeface = AppleUiComponents.MEDIUM
             setTextColor(colors.textPrimary)
         })
         content.addView(TextView(this).apply {
-            text = "Connect your phones, tablets and computers securely."
+            text = "Discover nearby ClipBridge devices over Bluetooth, or pair with an optional QR code."
             textSize = metrics.bodySp - 0.5f
             setTextColor(colors.textSecondary)
-            setPadding(0, dp(3), 0, dp(12))
+            setPadding(0, dp(4), 0, dp(16))
         })
 
         // Live Connection Progress & Approval Card (never closes silently while linking!)
@@ -247,19 +247,60 @@ class AddDeviceActivity : Activity(), NfcAdapter.ReaderCallback {
         linkingBanner!!.addView(linkingActions)
         content.addView(linkingBanner, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
-        // METHOD A (PRIMARY): QR CODE
+        // METHOD A (PRIMARY): NEARBY BLUETOOTH DISCOVERY
+        val btCard = AppleUiComponents.groupedCard(this, colors, metrics)
+        val btHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        btHead.addView(AppleUiComponents.iconBadge(this, R.drawable.ic_bluetooth, colors.onPrimary, colors.primary, 38, 20))
+        val btHeadCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
+        btHeadCol.addView(TextView(this).apply { text = "Nearby Devices"; textSize = metrics.deviceNameSp; typeface = AppleUiComponents.MEDIUM; setTextColor(colors.textPrimary) })
+        btHeadCol.addView(TextView(this).apply { text = "Primary · Local Bluetooth discovery (offline)"; textSize = metrics.captionSp; setTextColor(colors.textSecondary) })
+        btHead.addView(btHeadCol, LinearLayout.LayoutParams(0, -2, 1f))
+        btCard.addView(btHead)
+
+        btCard.addView(
+            AppleUiComponents.primaryButton(this, "Scan for Nearby Devices", colors, metrics, heightDp = metrics.buttonHeight) {
+                toggleNearbyDiscovery()
+            },
+            LinearLayout.LayoutParams(-1, dp(metrics.buttonHeight)).apply { topMargin = dp(12) },
+        )
+
+        nearbyPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        nearbyStatusText = TextView(this).apply {
+            textSize = metrics.captionSp
+            setTextColor(colors.textSecondary)
+            setPadding(dp(2), 0, dp(2), dp(6))
+        }
+        nearbyListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        nearbyPanel!!.addView(nearbyStatusText)
+        nearbyPanel!!.addView(nearbyListContainer)
+        nearbyPanel!!.addView(
+            AppleUiComponents.secondaryButton(this, "Stop Scanning", colors, metrics, heightDp = 36) {
+                bleDiscovery.stopScanning()
+                nearbyStatusText?.text = "Scanning stopped. Tap 'Scan for Nearby Devices' to search again."
+            },
+            LinearLayout.LayoutParams(-1, dp(36)).apply { topMargin = dp(8) },
+        )
+        btCard.addView(nearbyPanel)
+        content.addView(btCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+
+        // Optional Alternative Methods
+        content.addView(AppleUiComponents.sectionLabel(this, "Optional Pairing Methods", colors, metrics))
         val qrCard = AppleUiComponents.groupedCard(this, colors, metrics)
         val qrHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        qrHead.addView(AppleUiComponents.iconBadge(this, R.drawable.ic_shield, colors.onPrimary, colors.primary, 38, 20))
+        qrHead.addView(AppleUiComponents.iconBadge(this, R.drawable.ic_qr, colors.primary, colors.primaryTint, 38, 20))
         val qrHeadCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
         qrHeadCol.addView(TextView(this).apply { text = "QR Code"; textSize = metrics.deviceNameSp; typeface = AppleUiComponents.MEDIUM; setTextColor(colors.textPrimary) })
-        qrHeadCol.addView(TextView(this).apply { text = "Recommended · Works completely offline"; textSize = metrics.captionSp; setTextColor(colors.textSecondary) })
+        qrHeadCol.addView(TextView(this).apply { text = "Quick offline setup with temporary token"; textSize = metrics.captionSp; setTextColor(colors.textSecondary) })
         qrHead.addView(qrHeadCol, LinearLayout.LayoutParams(0, -2, 1f))
         qrCard.addView(qrHead)
 
         val qrBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         qrBtnRow.addView(
-            AppleUiComponents.primaryButton(this, "Scan QR Code", colors, metrics, heightDp = metrics.buttonHeight) {
+            AppleUiComponents.secondaryButton(this, "Scan QR Code", colors, metrics, heightDp = metrics.buttonHeight) {
                 startQrScan()
             },
             LinearLayout.LayoutParams(0, dp(metrics.buttonHeight), 1f).apply { rightMargin = dp(8) },
@@ -290,19 +331,21 @@ class AddDeviceActivity : Activity(), NfcAdapter.ReaderCallback {
         qrCountdown = TextView(this).apply {
             textSize = metrics.captionSp + 0.5f
             typeface = AppleUiComponents.MEDIUM
+            gravity = Gravity.CENTER
             setTextColor(colors.textSecondary)
-            setPadding(0, dp(8), 0, 0)
+            setPadding(0, dp(10), 0, 0)
         }
-        qrPanel!!.addView(qrCountdown)
+        qrPanel!!.addView(qrCountdown, LinearLayout.LayoutParams(-1, -2))
 
         qrCodeLabel = TextView(this).apply {
             textSize = 20f
             typeface = AppleUiComponents.MEDIUM
+            gravity = Gravity.CENTER
             if (Build.VERSION.SDK_INT >= 21) letterSpacing = 0.16f
             setTextColor(colors.textPrimary)
-            setPadding(0, dp(4), 0, dp(6))
+            setPadding(0, dp(4), 0, dp(10))
         }
-        qrPanel!!.addView(qrCodeLabel)
+        qrPanel!!.addView(qrCodeLabel, LinearLayout.LayoutParams(-1, -2))
         qrPanel!!.addView(
             AppleUiComponents.secondaryButton(this, "Regenerate Code", colors, metrics, heightDp = 36) {
                 showMyQrSession()
@@ -312,33 +355,7 @@ class AddDeviceActivity : Activity(), NfcAdapter.ReaderCallback {
         qrCard.addView(qrPanel)
         content.addView(qrCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
-        // Secondary Methods
-        content.addView(AppleUiComponents.sectionLabel(this, "Other Methods", colors, metrics))
         val otherCard = AppleUiComponents.groupedCard(this, colors, metrics, padV = 4)
-
-        // METHOD B: ClipBridge-only Nearby Discovery
-        val nearbyRow = AppleUiComponents.settingsActionRow(
-            this, R.drawable.ic_bluetooth, colors.primaryTint, colors.primary,
-            "Find Nearby Devices", "Only shows devices running ClipBridge", colors, metrics,
-        ) { toggleNearbyDiscovery() }
-        otherCard.addView(nearbyRow.root)
-
-        nearbyPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding(0, dp(4), 0, dp(8))
-        }
-        nearbyStatusText = TextView(this).apply {
-            textSize = metrics.captionSp
-            setTextColor(colors.textSecondary)
-            setPadding(dp(4), 0, dp(4), dp(6))
-        }
-        nearbyListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        nearbyPanel!!.addView(nearbyStatusText)
-        nearbyPanel!!.addView(nearbyListContainer)
-        otherCard.addView(nearbyPanel)
-
-        otherCard.addView(AppleUiComponents.divider(this, colors, insetStartDp = 42))
 
         // METHOD C: Manual Pairing Code
         val codeRow = AppleUiComponents.settingsActionRow(
@@ -550,7 +567,7 @@ class AddDeviceActivity : Activity(), NfcAdapter.ReaderCallback {
         val list = nearbyListContainer ?: return
         list.removeAllViews()
         if (devices.isEmpty()) {
-            nearbyStatusText?.text = "Searching for nearby ClipBridge devices…"
+            nearbyStatusText?.text = "Searching for nearby ClipBridge devices…\nIf nothing appears: keep ClipBridge open on both devices, confirm Bluetooth is ON, or pair via QR Code below."
             return
         }
         nearbyStatusText?.text = "Found ${devices.size} compatible ClipBridge ${if (devices.size == 1) "device" else "devices"}"

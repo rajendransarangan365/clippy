@@ -6,6 +6,8 @@
 
 ---
 
+- **Updated Architecture Notes:** See [CURRENT_ARCHITECTURE.md](CURRENT_ARCHITECTURE.md), [UI_DESIGN_SYSTEM.md](UI_DESIGN_SYSTEM.md), [REDESIGN_PLAN.md](REDESIGN_PLAN.md), and [BLUETOOTH_PROTOCOL.md](BLUETOOTH_PROTOCOL.md) for the v5.0.0 redesign, locked-screen remote call trampoline (`RemoteCallTrampolineActivity`), and universal call-state observer (`TelephonyCallback` / `PhoneStateListener` inside `ClipBridgeService`).
+
 ## 1. Pre-Modification Audit Report
 
 | Module | Current State (v3.0.0) | Gaps Identified | Action in v4.0.0 |

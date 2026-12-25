@@ -1,8 +1,14 @@
 # ClipBridge Scenario Testing Report (`S01–S87`)
 
-**Version Tested:** `4.0.0` (`versionCode = 15`)  
-**Automated Unit Suite:** `ScenarioMatrixTest` — **13/13 PASSED** (`0.382s`, 0 failures, 0 errors)  
-**Lint:** `lintDebug` — **0 errors**  
+**Latest Redesign Build:** `v5.0.0` UI redesign + locked-screen remote call fix + call-end sync (`versionCode = 36`, `versionName = 4.9.3`)  
+**Automated Unit Suite (`.\gradlew.bat testDebugUnitTest`):** **32/32 PASSED** (0 failures, 0 errors):
+- `ModePolicyTest`: `3/3`
+- `NfcHceProtocolTest`: `3/3`
+- `PairingMatrixTest`: `8/8`
+- `RemoteCallPolicyTest`: `5/5`
+- `ScenarioMatrixTest`: `13/13`  
+**Debug APK Build (`.\gradlew.bat assembleDebug`):** `BUILD SUCCESSFUL` (`app/build/outputs/apk/debug/app-debug.apk`, `3,477,975` bytes)  
+**Baseline Historical Run:** `4.0.0` (`versionCode = 15`) — `ScenarioMatrixTest` 13/13 passed, `lintDebug` 0 errors.  
 **Physical Devices Installed:**
 - **Vivo X300** (`10BFB803AE0018R`, Android 17 / API 37, `450×978dp`)
 - **Motorola Moto Z2 Force** (`ZY224RHZJD`, Android 9 / API 28, `360×640dp` 16:9)

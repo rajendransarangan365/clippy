@@ -1,18 +1,20 @@
 package com.clipbridge.app.ui
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.telecom.Call
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -23,14 +25,15 @@ import com.clipbridge.app.ClipBridgeInCallService
 import com.clipbridge.app.R
 import com.clipbridge.app.core.ContentType
 import com.clipbridge.app.core.SmartClassifier
+import kotlin.math.abs
 
 /**
- * Full Google-Dialer-inspired In-Call UI when Clipy Dialer is Default Phone App:
- *   - 2x3 Control Grid: Mute | Keypad (DTMF IVR) | Speaker↔Earpiece  /  Hold | Add Call | Merge (Conference)
- *   - Slide-in real carrier DTMF Keypad (for 190 / 198 / bank IVR menus) with typed-digit strip
- *   - 2-call Swap banner when a second call is active/held
- *   - Proper icons (Mic/Mic-Off, Loudspeaker/Earpiece, Dialpad, Pause, Add Call, Merge, Person, End Call)
- *   - Auto-clears heads-up notification while visible; persistent ongoing bar when minimized!
+ * Calm, reference-inspired In-Call UI (supports Light, Dark & System themes seamlessly).
+ *   - Incoming call: soft backdrop, clean circular avatar, caller info + badge,
+ *     and a Swipe-or-Tap Answer / Decline capsule bar.
+ *   - Active call: clean caller header + timer, single rounded frosted 2x3 controls card
+ *     (Mute, Keypad, Speaker, Hold, Add call, Merge), borderless DTMF keypad,
+ *     and a soft red End Call capsule button.
  */
 class InCallActivity : Activity() {
 
@@ -38,11 +41,14 @@ class InCallActivity : Activity() {
         const val EXTRA_OPEN_KEYPAD = "open_keypad"
     }
 
+    private lateinit var colors: AppColors
     private val handler = Handler(Looper.getMainLooper())
     private var keypadOpen = false
     private val dtmfDigits = StringBuilder()
 
     // Header / caller info
+    private lateinit var topBar: LinearLayout
+    private lateinit var incomingStatusWrap: LinearLayout
     private lateinit var secondaryBanner: LinearLayout
     private lateinit var secondaryText: TextView
     private lateinit var avatarWrap: FrameLayout
@@ -53,20 +59,20 @@ class InCallActivity : Activity() {
     private lateinit var stateText: TextView
     private lateinit var voiceBadgesRow: LinearLayout
 
-    // Controls / keypad switcher
-    private lateinit var controlsGrid: LinearLayout
-    private lateinit var dtmfPanel: LinearLayout
+    // Active controls card / keypad switcher
+    private lateinit var controlsCard: LinearLayout
+    private lateinit var dtmfCard: LinearLayout
     private lateinit var dtmfDigitsView: TextView
-    private lateinit var incomingRow: LinearLayout
+    private lateinit var incomingSwipeWrap: FrameLayout
     private lateinit var endActiveBtn: LinearLayout
 
     // Control buttons
-    private lateinit var muteBtn: CircleButton
-    private lateinit var keypadBtn: CircleButton
-    private lateinit var speakerBtn: CircleButton
-    private lateinit var holdBtn: CircleButton
-    private lateinit var addCallBtn: CircleButton
-    private lateinit var mergeBtn: CircleButton
+    private lateinit var muteBtn: GridControl
+    private lateinit var keypadBtn: GridControl
+    private lateinit var speakerBtn: GridControl
+    private lateinit var holdBtn: GridControl
+    private lateinit var addCallBtn: GridControl
+    private lateinit var mergeBtn: GridControl
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -91,6 +97,7 @@ class InCallActivity : Activity() {
             )
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        colors = AppColors.of(this)
         if (intent?.getBooleanExtra(EXTRA_OPEN_KEYPAD, false) == true) keypadOpen = true
         buildUi()
     }
@@ -116,7 +123,6 @@ class InCallActivity : Activity() {
         handler.removeCallbacks(ticker)
         ClipBridgeInCallService.setUiListener(null)
         ClipBridgeInCallService.setInCallUiVisible(false)
-        // NOTE: Proximity WakeLock is owned by ClipBridgeInCallService so screen-off doesn't release while at ear!
         super.onPause()
     }
 
@@ -127,25 +133,90 @@ class InCallActivity : Activity() {
 
     private fun buildUi() {
         val compact = resources.configuration.screenHeightDp <= 660
+        if (Build.VERSION.SDK_INT < 30) {
+            try {
+                @Suppress("DEPRECATION") window.statusBarColor = Color.TRANSPARENT
+                @Suppress("DEPRECATION") window.navigationBarColor = Color.TRANSPARENT
+            } catch (_: Throwable) {}
+        }
+
+        val bgGradient = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            if (colors.isDark) {
+                intArrayOf(Color.parseColor("#0F1526"), Color.parseColor("#090E1B"), Color.parseColor("#131C30"))
+            } else {
+                intArrayOf(Color.parseColor("#F5F7FB"), Color.parseColor("#FFFFFF"), Color.parseColor("#EEF3FA"))
+            },
+        )
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(Color.parseColor("#0B1020"))
-            setPadding(dp(20), dp(if (compact) 28 else 48), dp(20), dp(if (compact) 24 else 40))
+            background = bgGradient
+            setPadding(dp(20), dp(if (compact) 14 else 24), dp(20), dp(if (compact) 24 else 36))
         }
 
-        // Secondary Call / Swap Banner (shown only when 2+ calls are present)
+        // Top minimal chrome (minimize + more)
+        topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(6))
+        }
+        val minBtn = AppleUiComponents.compactIconCircle(
+            this, R.drawable.ic_link_chain, colors.textSecondary, Color.TRANSPARENT, 38, "Return to ClipBridge",
+        ) {
+            try {
+                startActivity(Intent(this, com.clipbridge.app.MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                })
+            } catch (_: Throwable) {}
+        }
+        topBar.addView(minBtn)
+        topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        topBar.addView(
+            AppleUiComponents.compactIconCircle(
+                this, R.drawable.ic_more_horiz, colors.textSecondary, Color.TRANSPARENT, 38, "Call options",
+            ) {
+                try {
+                    startActivity(Intent(this, CallBridgeDialerActivity::class.java).apply {
+                        putExtra(CallBridgeDialerActivity.EXTRA_ADD_CALL, true)
+                    })
+                } catch (_: Throwable) {}
+            },
+        )
+        root.addView(topBar, LinearLayout.LayoutParams(-1, -2))
+
+        // Incoming status dot + caption
+        incomingStatusWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(0, dp(if (compact) 4 else 12), 0, dp(if (compact) 8 else 14))
+        }
+        incomingStatusWrap.addView(
+            View(this).apply { background = ovalDrawable(colors.primary) },
+            LinearLayout.LayoutParams(dp(8), dp(8)).apply { bottomMargin = dp(8) },
+        )
+        incomingStatusWrap.addView(TextView(this).apply {
+            text = "Incoming call"
+            textSize = 14f
+            typeface = AppleUiComponents.MEDIUM
+            setTextColor(colors.textSecondary)
+        })
+        root.addView(incomingStatusWrap)
+
+        // Secondary Call / Swap Banner
         secondaryBanner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedRect(Color.parseColor("#1D2740"), dpF(14f), Color.parseColor("#33FFFFFF"), 1)
-            setPadding(dp(14), dp(9), dp(12), dp(9))
+            background = roundedRect(colors.surface, dpF(16f), colors.divider, 1)
+            setPadding(dp(14), dp(10), dp(12), dp(10))
             visibility = View.GONE
         }
         secondaryText = TextView(this).apply {
             textSize = 13f
             typeface = AppleUiComponents.MEDIUM
-            setTextColor(Color.WHITE)
+            setTextColor(colors.textPrimary)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -154,61 +225,64 @@ class InCallActivity : Activity() {
             text = "Swap"
             textSize = 12f
             typeface = AppleUiComponents.MEDIUM
-            setTextColor(Color.parseColor("#7CE2FF"))
-            background = roundedRect(Color.parseColor("#337CE2FF"), dpF(99f))
+            setTextColor(colors.primary)
+            background = roundedRect(colors.primaryTint, dpF(99f))
             setPadding(dp(12), dp(5), dp(12), dp(5))
             attachSoftPress()
             setOnClickListener { ClipBridgeInCallService.swapCalls() }
         })
         root.addView(secondaryBanner, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
-        // Caller avatar
-        val avSize = if (compact) 76 else 96
+        // Clean circular caller avatar
+        val avSize = if (compact) 88 else 112
         avatarWrap = FrameLayout(this).apply {
-            background = ovalDrawable(Color.parseColor("#2A3A5E"), Color.parseColor("#44FFFFFF"), 2)
+            background = ovalDrawable(colors.surfaceSecondary, colors.divider, dp(2))
+            if (!colors.isDark) applyElevation(this, dpF(3f))
         }
         avatarInitial = TextView(this).apply {
-            textSize = if (compact) 30f else 38f
+            textSize = if (compact) 34f else 42f
             gravity = Gravity.CENTER
             typeface = AppleUiComponents.MEDIUM
-            setTextColor(Color.WHITE)
+            setTextColor(colors.primary)
         }
         avatarIcon = ImageView(this).apply {
             setImageResource(R.drawable.ic_person)
-            setColorFilter(Color.parseColor("#DCE6FF"))
+            setColorFilter(colors.primary)
             visibility = View.GONE
         }
         avatarWrap.addView(avatarInitial, FrameLayout.LayoutParams(-1, -1))
-        avatarWrap.addView(avatarIcon, FrameLayout.LayoutParams(dp(if (compact) 38 else 48), dp(if (compact) 38 else 48), Gravity.CENTER))
-        root.addView(avatarWrap, LinearLayout.LayoutParams(dp(avSize), dp(avSize)))
+        avatarWrap.addView(avatarIcon, FrameLayout.LayoutParams(dp(if (compact) 42 else 52), dp(if (compact) 42 else 52), Gravity.CENTER))
+        root.addView(avatarWrap, LinearLayout.LayoutParams(dp(avSize), dp(avSize)).apply {
+            topMargin = dp(if (compact) 6 else 14)
+        })
 
         nameText = TextView(this).apply {
-            text = "Incoming Call"
-            textSize = if (compact) 22f else 26f
+            text = "Calling…"
+            textSize = if (compact) 23f else 26f
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             typeface = AppleUiComponents.MEDIUM
-            setTextColor(Color.WHITE)
-            setPadding(0, dp(if (compact) 12 else 18), 0, dp(2))
+            setTextColor(colors.textPrimary)
+            setPadding(0, dp(if (compact) 14 else 20), 0, dp(4))
         }
         subText = TextView(this).apply {
-            textSize = 13.5f
+            textSize = 15f
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#B0BACF"))
+            setTextColor(colors.textSecondary)
         }
         stateText = TextView(this).apply {
-            text = "Ringing…"
-            textSize = 14f
+            text = "00:00"
+            textSize = 14.5f
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#7CE2FF"))
-            setPadding(0, dp(4), 0, dp(4))
+            setTextColor(colors.textSecondary)
+            setPadding(0, dp(6), 0, dp(4))
         }
         voiceBadgesRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             visibility = View.GONE
-            setPadding(0, dp(2), 0, dp(if (compact) 8 else 14))
+            setPadding(0, dp(4), 0, dp(if (compact) 6 else 12))
         }
         root.addView(nameText)
         root.addView(subText)
@@ -217,35 +291,32 @@ class InCallActivity : Activity() {
 
         root.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
 
-        // 2x3 Google Dialer Controls Grid
-        controlsGrid = LinearLayout(this).apply {
+        // Rounded Frosted 2x3 Active Call Controls Card (reference screen 2!)
+        controlsCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             visibility = View.GONE
-            setPadding(0, 0, 0, dp(if (compact) 14 else 24))
+            background = roundedRect(
+                fillColor = if (colors.isDark) Color.parseColor("#E6172235") else Color.parseColor("#F5FFFFFF"),
+                radiusPx = dpF(24f),
+                strokeColor = colors.divider,
+                strokeWidthPx = 1,
+            )
+            if (!colors.isDark) applyElevation(this, dpF(2f))
+            setPadding(dp(if (compact) 12 else 18), dp(if (compact) 18 else 24), dp(if (compact) 12 else 18), dp(if (compact) 18 else 24))
         }
-        val btnCircleDp = if (compact) 56 else 64
-        val colWidthDp = if (compact) 94 else 104
+        val iconWrapDp = if (compact) 48 else 54
 
-        muteBtn = actionCircle(R.drawable.ic_mic, "Mute", Color.parseColor("#2C354A"), btnCircleDp) {
-            ClipBridgeInCallService.toggleMute()
-        }
-        keypadBtn = actionCircle(R.drawable.ic_dialpad, "Keypad", Color.parseColor("#2C354A"), btnCircleDp) {
-            keypadOpen = !keypadOpen
-            render()
-        }
-        speakerBtn = actionCircle(R.drawable.ic_volume_up, "Speaker", Color.parseColor("#2C354A"), btnCircleDp) {
-            ClipBridgeInCallService.toggleSpeaker()
-        }
+        muteBtn = gridControl(R.drawable.ic_mic, "Mute", iconWrapDp) { ClipBridgeInCallService.toggleMute() }
+        keypadBtn = gridControl(R.drawable.ic_dialpad, "Keypad", iconWrapDp) { keypadOpen = !keypadOpen; render() }
+        speakerBtn = gridControl(R.drawable.ic_volume_up, "Speaker", iconWrapDp) { ClipBridgeInCallService.toggleSpeaker() }
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        row1.addView(muteBtn.root, LinearLayout.LayoutParams(dp(colWidthDp), -2))
-        row1.addView(keypadBtn.root, LinearLayout.LayoutParams(dp(colWidthDp), -2))
-        row1.addView(speakerBtn.root, LinearLayout.LayoutParams(dp(colWidthDp), -2))
+        row1.addView(muteBtn.root, LinearLayout.LayoutParams(0, -2, 1f))
+        row1.addView(keypadBtn.root, LinearLayout.LayoutParams(0, -2, 1f))
+        row1.addView(speakerBtn.root, LinearLayout.LayoutParams(0, -2, 1f))
 
-        holdBtn = actionCircle(R.drawable.ic_pause, "Hold", Color.parseColor("#2C354A"), btnCircleDp) {
-            ClipBridgeInCallService.toggleHold()
-        }
-        addCallBtn = actionCircle(R.drawable.ic_add_call, "Add call", Color.parseColor("#2C354A"), btnCircleDp) {
+        holdBtn = gridControl(R.drawable.ic_pause, "Hold", iconWrapDp) { ClipBridgeInCallService.toggleHold() }
+        addCallBtn = gridControl(R.drawable.ic_add_call, "Add call", iconWrapDp) {
             try {
                 startActivity(
                     Intent(this, CallBridgeDialerActivity::class.java).apply {
@@ -254,50 +325,53 @@ class InCallActivity : Activity() {
                 )
             } catch (_: Throwable) {}
         }
-        mergeBtn = actionCircle(R.drawable.ic_merge, "Merge", Color.parseColor("#2C354A"), btnCircleDp) {
+        mergeBtn = gridControl(R.drawable.ic_merge, "Merge", iconWrapDp) {
             if (ClipBridgeInCallService.canMergeCalls()) {
                 val ok = ClipBridgeInCallService.mergeCalls()
-                if (!ok) Toast.makeText(this, "Carrier could not merge calls", Toast.LENGTH_SHORT).show()
+                if (!ok) Toast.makeText(this, "Could not merge calls on this carrier", Toast.LENGTH_SHORT).show()
             } else {
-                Toast.makeText(this, "Tap 'Add call' first to start a conference call", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Tap 'Add call' first to merge calls", Toast.LENGTH_SHORT).show()
             }
         }
         val row2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, dp(if (compact) 12 else 18), 0, 0)
+            setPadding(0, dp(if (compact) 16 else 22), 0, 0)
         }
-        row2.addView(holdBtn.root, LinearLayout.LayoutParams(dp(colWidthDp), -2))
-        row2.addView(addCallBtn.root, LinearLayout.LayoutParams(dp(colWidthDp), -2))
-        row2.addView(mergeBtn.root, LinearLayout.LayoutParams(dp(colWidthDp), -2))
+        row2.addView(holdBtn.root, LinearLayout.LayoutParams(0, -2, 1f))
+        row2.addView(addCallBtn.root, LinearLayout.LayoutParams(0, -2, 1f))
+        row2.addView(mergeBtn.root, LinearLayout.LayoutParams(0, -2, 1f))
 
-        controlsGrid.addView(row1)
-        controlsGrid.addView(row2)
-        root.addView(controlsGrid)
+        controlsCard.addView(row1, LinearLayout.LayoutParams(-1, -2))
+        controlsCard.addView(row2, LinearLayout.LayoutParams(-1, -2))
+        root.addView(controlsCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(if (compact) 20 else 28) })
 
-        // Slide-in DTMF IVR Keypad (for 190 / 198 / banking IVRs!)
-        dtmfPanel = LinearLayout(this).apply {
+        // Clean borderless DTMF Keypad card (matches reference screen 3!)
+        dtmfCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             visibility = View.GONE
-            setPadding(0, 0, 0, dp(if (compact) 10 else 18))
+            background = roundedRect(
+                fillColor = if (colors.isDark) Color.parseColor("#E6172235") else Color.parseColor("#F5FFFFFF"),
+                radiusPx = dpF(24f),
+                strokeColor = colors.divider,
+                strokeWidthPx = 1,
+            )
+            setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         dtmfDigitsView = TextView(this).apply {
-            hint = "Enter IVR digits"
-            textSize = if (compact) 20f else 24f
+            hint = "Enter digits"
+            textSize = if (compact) 22f else 26f
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.START
             typeface = AppleUiComponents.MEDIUM
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#6D7891"))
-            setPadding(dp(12), dp(2), dp(12), dp(if (compact) 6 else 10))
+            setTextColor(colors.textPrimary)
+            setHintTextColor(colors.textTertiary)
+            setPadding(dp(12), dp(2), dp(12), dp(8))
         }
-        dtmfPanel.addView(dtmfDigitsView, LinearLayout.LayoutParams(-1, -2))
+        dtmfCard.addView(dtmfDigitsView, LinearLayout.LayoutParams(-1, -2))
 
-        val kDp = if (compact) 52 else 62
-        val gapH = if (compact) 16 else 22
-        val gapV = if (compact) 7 else 10
         val keys = listOf(
             listOf("1" to " ", "2" to "ABC", "3" to "DEF"),
             listOf("4" to "GHI", "5" to "JKL", "6" to "MNO"),
@@ -306,21 +380,21 @@ class InCallActivity : Activity() {
         )
         keys.forEach { rowItems ->
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-            rowItems.forEachIndexed { idx, (digit, sub) ->
+            rowItems.forEach { (digit, sub) ->
                 val btn = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    background = ovalDrawable(Color.parseColor("#1E283D"), Color.parseColor("#2AFFFFFF"), 1)
                     isClickable = true
                     isFocusable = true
+                    minimumHeight = dp(if (compact) 48 else 58)
                     attachSoftPress()
                     addView(TextView(this@InCallActivity).apply {
-                        text = digit; textSize = if (compact) 20f else 24f; includeFontPadding = false
-                        typeface = AppleUiComponents.MEDIUM; setTextColor(Color.WHITE)
+                        text = digit; textSize = if (compact) 22f else 26f; includeFontPadding = false
+                        typeface = AppleUiComponents.REGULAR; setTextColor(colors.textPrimary)
                     })
                     addView(TextView(this@InCallActivity).apply {
-                        text = sub; textSize = 8.5f; includeFontPadding = false
-                        setTextColor(Color.parseColor("#90A0BF"))
+                        text = sub; textSize = 9.5f; includeFontPadding = false
+                        setTextColor(colors.textSecondary)
                     })
                     setOnClickListener {
                         ClipBridgeInCallService.playDtmf(digit[0])
@@ -328,91 +402,195 @@ class InCallActivity : Activity() {
                         dtmfDigitsView.text = dtmfDigits.toString()
                     }
                 }
-                r.addView(btn, LinearLayout.LayoutParams(dp(kDp), dp(kDp)).apply {
-                    leftMargin = if (idx == 0) 0 else dp(gapH)
-                })
+                r.addView(btn, LinearLayout.LayoutParams(0, -2, 1f))
             }
-            dtmfPanel.addView(r, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(gapV) })
+            dtmfCard.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         }
-        dtmfPanel.addView(TextView(this).apply {
+        dtmfCard.addView(TextView(this).apply {
             text = "Hide Keypad"
-            textSize = 12.5f
+            textSize = 13f
             typeface = AppleUiComponents.MEDIUM
-            setTextColor(Color.parseColor("#7CE2FF"))
-            setPadding(dp(16), dp(5), dp(16), dp(5))
-            background = roundedRect(Color.parseColor("#267CE2FF"), dpF(99f))
+            setTextColor(colors.primary)
+            setPadding(dp(16), dp(7), dp(16), dp(7))
+            background = roundedRect(colors.primaryTint, dpF(99f))
             attachSoftPress()
-            setOnClickListener {
-                keypadOpen = false
-                render()
-            }
+            setOnClickListener { keypadOpen = false; render() }
         })
-        root.addView(dtmfPanel)
+        root.addView(dtmfCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(if (compact) 16 else 22) })
 
-        // Incoming Answer / Decline Row
-        incomingRow = LinearLayout(this).apply {
+        // Incoming Swipe-or-Tap Answer / Decline Capsule Bar (reference screens 1 & 4!)
+        incomingSwipeWrap = buildSwipeAnswerBar()
+        root.addView(incomingSwipeWrap, LinearLayout.LayoutParams(-1, dp(74)).apply { bottomMargin = dp(8) })
+
+        // Active End Call Capsule Button (reference screen 2!)
+        endActiveBtn = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            background = roundedRect(colors.danger, dpF(99f))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "End call"
+            visibility = View.GONE
+            attachSoftPress()
+            addView(
+                ImageView(this@InCallActivity).apply {
+                    setImageResource(R.drawable.ic_call_end)
+                    setColorFilter(Color.WHITE)
+                },
+                LinearLayout.LayoutParams(dp(26), dp(26)),
+            )
+            setOnClickListener { ClipBridgeInCallService.rejectOrDisconnect() }
         }
-        incomingRow.addView(
-            actionCircle(R.drawable.ic_call_end, "Decline", Color.parseColor("#FF3B30"), 68) {
-                ClipBridgeInCallService.rejectOrDisconnect()
-            }.root,
-            LinearLayout.LayoutParams(dp(110), -2).apply { rightMargin = dp(48) },
-        )
-        incomingRow.addView(
-            actionCircle(R.drawable.ic_phone, "Answer", Color.parseColor("#30D158"), 68) {
-                ClipBridgeInCallService.answerCall()
-            }.root,
-            LinearLayout.LayoutParams(dp(110), -2),
-        )
-        root.addView(incomingRow)
+        root.addView(endActiveBtn, LinearLayout.LayoutParams(dp(78), dp(54)).apply { bottomMargin = dp(8) })
 
-        // Active End Call Button
-        endActiveBtn = actionCircle(R.drawable.ic_call_end, "End Call", Color.parseColor("#FF3B30"), if (compact) 60 else 68) {
-            ClipBridgeInCallService.rejectOrDisconnect()
-        }.root.apply { visibility = View.GONE }
-        root.addView(endActiveBtn, LinearLayout.LayoutParams(dp(110), -2))
-
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val (topPad, botPad, leftPad, rightPad) = if (Build.VERSION.SDK_INT >= 30) {
+                val sb = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                listOf(sb.top, sb.bottom, sb.left, sb.right)
+            } else {
+                @Suppress("DEPRECATION")
+                listOf(insets.systemWindowInsetTop, insets.systemWindowInsetBottom, insets.systemWindowInsetLeft, insets.systemWindowInsetRight)
+            }
+            root.setPadding(dp(20) + leftPad, topPad + dp(if (compact) 10 else 16), dp(20) + rightPad, botPad + dp(if (compact) 18 else 28))
+            insets
+        }
         setContentView(root)
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                window.insetsController?.setSystemBarsAppearance(if (!colors.isDark) mask else 0, mask)
+            } catch (_: Throwable) {}
+        }
     }
 
-    private data class CircleButton(
+    private fun buildSwipeAnswerBar(): FrameLayout {
+        val bar = FrameLayout(this).apply {
+            background = roundedRect(
+                fillColor = if (colors.isDark) Color.parseColor("#CC1B2436") else Color.parseColor("#E6FFFFFF"),
+                radiusPx = dpF(99f),
+                strokeColor = colors.divider,
+                strokeWidthPx = 1,
+            )
+            if (!colors.isDark) applyElevation(this, dpF(3f))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+
+        val hintText = TextView(this).apply {
+            text = "Swipe to answer"
+            textSize = 14.5f
+            gravity = Gravity.CENTER
+            typeface = AppleUiComponents.MEDIUM
+            setTextColor(colors.textSecondary)
+        }
+        bar.addView(hintText, FrameLayout.LayoutParams(-1, -1))
+
+        val ansBtn = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = ovalDrawable(colors.success)
+            contentDescription = "Answer call"
+            addView(ImageView(this@InCallActivity).apply {
+                setImageResource(R.drawable.ic_phone)
+                setColorFilter(Color.WHITE)
+            }, LinearLayout.LayoutParams(dp(24), dp(24)))
+        }
+        val decBtn = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = ovalDrawable(colors.danger)
+            contentDescription = "Decline call"
+            addView(ImageView(this@InCallActivity).apply {
+                setImageResource(R.drawable.ic_call_end)
+                setColorFilter(Color.WHITE)
+            }, LinearLayout.LayoutParams(dp(24), dp(24)))
+        }
+
+        // Supports BOTH effortless swipe AND instant tap!
+        attachHorizontalAction(ansBtn, triggerRight = true, hintText, "Release to answer") {
+            ClipBridgeInCallService.answerCall()
+        }
+        attachHorizontalAction(decBtn, triggerRight = false, hintText, "Release to decline") {
+            ClipBridgeInCallService.rejectOrDisconnect()
+        }
+
+        bar.addView(ansBtn, FrameLayout.LayoutParams(dp(54), dp(54), Gravity.START or Gravity.CENTER_VERTICAL))
+        bar.addView(decBtn, FrameLayout.LayoutParams(dp(54), dp(54), Gravity.END or Gravity.CENTER_VERTICAL))
+        return bar
+    }
+
+    private fun attachHorizontalAction(
+        view: View,
+        triggerRight: Boolean,
+        hintText: TextView,
+        activeHint: String,
+        onTrigger: () -> Unit,
+    ) {
+        var downX = 0f
+        var moved = false
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val clamped = if (triggerRight) dx.coerceIn(0f, dpF(110f)) else dx.coerceIn(-dpF(110f), 0f)
+                    if (abs(dx) > dpF(8f)) moved = true
+                    v.translationX = clamped
+                    hintText.text = if (abs(clamped) > dpF(60f)) activeHint else "Swipe to answer"
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val dx = event.rawX - downX
+                    val triggered = !moved || (triggerRight && dx > dpF(58f)) || (!triggerRight && dx < -dpF(58f))
+                    v.animate().translationX(0f).setDuration(140L).start()
+                    hintText.text = "Swipe to answer"
+                    if (triggered) onTrigger()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private data class GridControl(
         val root: LinearLayout,
         val circle: LinearLayout,
         val icon: ImageView,
         val label: TextView,
     )
 
-    private fun actionCircle(iconRes: Int, label: String, bgColor: Int, sizeDp: Int, onClick: () -> Unit): CircleButton {
+    private fun gridControl(iconRes: Int, label: String, sizeDp: Int, onClick: () -> Unit): GridControl {
         val iconView = ImageView(this).apply {
             setImageResource(iconRes)
-            setColorFilter(Color.WHITE)
+            setColorFilter(colors.textPrimary)
         }
         val circle = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            background = ovalDrawable(bgColor)
-            addView(iconView, LinearLayout.LayoutParams(dp((sizeDp * 0.42f).toInt()), dp((sizeDp * 0.42f).toInt())))
+            background = ovalDrawable(Color.TRANSPARENT)
+            addView(iconView, LinearLayout.LayoutParams(dp(24), dp(24)))
         }
         val labelView = TextView(this).apply {
             text = label
-            textSize = 12f
+            textSize = 12.5f
             gravity = Gravity.CENTER
             maxLines = 1
-            setTextColor(Color.WHITE)
-            setPadding(0, dp(6), 0, 0)
+            typeface = AppleUiComponents.REGULAR
+            setTextColor(colors.textSecondary)
+            setPadding(0, dp(4), 0, 0)
         }
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             isClickable = true
             isFocusable = true
+            contentDescription = label
             attachSoftPress()
             addView(circle, LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)))
             addView(labelView)
             setOnClickListener { onClick() }
         }
-        return CircleButton(container, circle, iconView, labelView)
+        return GridControl(container, circle, iconView, labelView)
     }
 
     private fun render() {
@@ -422,7 +600,6 @@ class InCallActivity : Activity() {
             return
         }
 
-        // Secondary call / Swap bar
         val other = ClipBridgeInCallService.getSecondaryCall()
         if (other != null && Build.VERSION.SDK_INT >= 23) {
             val otherNum = other.details?.handle?.schemeSpecificPart.orEmpty()
@@ -437,7 +614,7 @@ class InCallActivity : Activity() {
         val confCount = ClipBridgeInCallService.getConferenceCount(call)
         if (confCount > 1) {
             nameText.text = "Conference Call"
-            subText.text = "$confCount participants"
+            subText.text = "$confCount people"
             avatarInitial.text = "$confCount"
             avatarInitial.visibility = View.VISIBLE
             avatarIcon.visibility = View.GONE
@@ -459,80 +636,99 @@ class InCallActivity : Activity() {
             }
         }
 
-        // Compact avatar while IVR keypad is open so all 4 keypad rows fit comfortably on 16:9!
-        avatarWrap.visibility = if (keypadOpen) View.GONE else View.VISIBLE
-
         val state = if (Build.VERSION.SDK_INT >= 23) call.state else Call.STATE_RINGING
+        avatarWrap.visibility = if (keypadOpen && state != Call.STATE_RINGING) View.GONE else View.VISIBLE
+
         when (state) {
             Call.STATE_RINGING -> {
-                stateText.text = "Incoming Call…"
-                incomingRow.visibility = View.VISIBLE
-                controlsGrid.visibility = View.GONE
-                dtmfPanel.visibility = View.GONE
+                incomingStatusWrap.visibility = View.VISIBLE
+                topBar.visibility = View.GONE
+                stateText.visibility = View.GONE
+                incomingSwipeWrap.visibility = View.VISIBLE
+                controlsCard.visibility = View.GONE
+                dtmfCard.visibility = View.GONE
                 endActiveBtn.visibility = View.GONE
             }
             Call.STATE_HOLDING -> {
-                stateText.text = "On Hold"
-                incomingRow.visibility = View.GONE
-                controlsGrid.visibility = if (keypadOpen) View.GONE else View.VISIBLE
-                dtmfPanel.visibility = if (keypadOpen) View.VISIBLE else View.GONE
+                incomingStatusWrap.visibility = View.GONE
+                topBar.visibility = View.VISIBLE
+                stateText.visibility = View.VISIBLE
+                stateText.text = "On hold"
+                incomingSwipeWrap.visibility = View.GONE
+                controlsCard.visibility = if (keypadOpen) View.GONE else View.VISIBLE
+                dtmfCard.visibility = if (keypadOpen) View.VISIBLE else View.GONE
                 endActiveBtn.visibility = View.VISIBLE
             }
             Call.STATE_ACTIVE -> {
+                incomingStatusWrap.visibility = View.GONE
+                topBar.visibility = View.VISIBLE
+                stateText.visibility = View.VISIBLE
                 val secs = if (ClipBridgeInCallService.callConnectedAtMs > 0L) {
                     ((System.currentTimeMillis() - ClipBridgeInCallService.callConnectedAtMs) / 1000L).coerceAtLeast(0L)
                 } else 0L
                 stateText.text = "%02d:%02d".format(secs / 60, secs % 60)
-                incomingRow.visibility = View.GONE
-                controlsGrid.visibility = if (keypadOpen) View.GONE else View.VISIBLE
-                dtmfPanel.visibility = if (keypadOpen) View.VISIBLE else View.GONE
+                incomingSwipeWrap.visibility = View.GONE
+                controlsCard.visibility = if (keypadOpen) View.GONE else View.VISIBLE
+                dtmfCard.visibility = if (keypadOpen) View.VISIBLE else View.GONE
                 endActiveBtn.visibility = View.VISIBLE
             }
             Call.STATE_DISCONNECTED -> {
-                stateText.text = "Call Ended"
+                stateText.text = "Call ended"
                 finish()
             }
             else -> {
+                incomingStatusWrap.visibility = View.GONE
+                topBar.visibility = View.VISIBLE
+                stateText.visibility = View.VISIBLE
                 stateText.text = "Calling…"
-                incomingRow.visibility = View.GONE
-                controlsGrid.visibility = if (keypadOpen) View.GONE else View.VISIBLE
-                dtmfPanel.visibility = if (keypadOpen) View.VISIBLE else View.GONE
+                incomingSwipeWrap.visibility = View.GONE
+                controlsCard.visibility = if (keypadOpen) View.GONE else View.VISIBLE
+                dtmfCard.visibility = if (keypadOpen) View.VISIBLE else View.GONE
                 endActiveBtn.visibility = View.VISIBLE
             }
         }
 
         val muted = ClipBridgeInCallService.isMuted
-        muteBtn.circle.background = ovalDrawable(Color.parseColor(if (muted) "#0A84FF" else "#2C354A"))
+        muteBtn.circle.background = ovalDrawable(if (muted) colors.primaryTint else Color.TRANSPARENT)
         muteBtn.icon.setImageResource(if (muted) R.drawable.ic_mic_off else R.drawable.ic_mic)
+        muteBtn.icon.setColorFilter(if (muted) colors.primary else colors.textPrimary)
         muteBtn.label.text = if (muted) "Muted" else "Mute"
+        muteBtn.label.setTextColor(if (muted) colors.primary else colors.textSecondary)
 
-        keypadBtn.circle.background = ovalDrawable(Color.parseColor(if (keypadOpen) "#0A84FF" else "#2C354A"))
+        keypadBtn.circle.background = ovalDrawable(if (keypadOpen) colors.primaryTint else Color.TRANSPARENT)
+        keypadBtn.icon.setColorFilter(if (keypadOpen) colors.primary else colors.textPrimary)
+        keypadBtn.label.setTextColor(if (keypadOpen) colors.primary else colors.textSecondary)
 
         val spk = ClipBridgeInCallService.isSpeakerOn
-        speakerBtn.circle.background = ovalDrawable(Color.parseColor(if (spk) "#0A84FF" else "#2C354A"))
+        speakerBtn.circle.background = ovalDrawable(if (spk) colors.primaryTint else Color.TRANSPARENT)
         speakerBtn.icon.setImageResource(if (spk) R.drawable.ic_earpiece else R.drawable.ic_volume_up)
+        speakerBtn.icon.setColorFilter(if (spk) colors.primary else colors.textPrimary)
         speakerBtn.label.text = if (spk) "Earpiece" else "Speaker"
+        speakerBtn.label.setTextColor(if (spk) colors.primary else colors.textSecondary)
 
-        // Live HD / VoNR / VoLTE / Wi-Fi / 3G / 2G voice technology pills
+        val held = ClipBridgeInCallService.isCallOnHold()
+        holdBtn.circle.background = ovalDrawable(if (held) colors.primaryTint else Color.TRANSPARENT)
+        holdBtn.icon.setColorFilter(if (held) colors.primary else colors.textPrimary)
+        holdBtn.label.text = if (held) "Resume" else "Hold"
+        holdBtn.label.setTextColor(if (held) colors.primary else colors.textSecondary)
+
+        val canMerge = ClipBridgeInCallService.canMergeCalls()
+        mergeBtn.root.alpha = if (canMerge) 1f else 0.45f
+        mergeBtn.circle.background = ovalDrawable(if (canMerge) colors.successTint else Color.TRANSPARENT)
+        mergeBtn.icon.setColorFilter(if (canMerge) colors.success else colors.textPrimary)
+
         val badges = ClipBridgeInCallService.getVoiceTechBadges(this, call)
         voiceBadgesRow.removeAllViews()
         if (badges.isNotEmpty() && state != Call.STATE_DISCONNECTED) {
             badges.forEachIndexed { idx, tag ->
-                val (bgHex, fgHex) = when (tag) {
-                    "VoNR" -> "#3330D158" to "#7CE89A"
-                    "VoLTE" -> "#330A84FF" to "#7CC2FF"
-                    "Wi-Fi" -> "#3364D2FF" to "#8AE4FF"
-                    "HD" -> "#33FFD60A" to "#FFE26A"
-                    else -> "#2EFFFFFF" to "#DCE3F5"
-                }
                 voiceBadgesRow.addView(
                     TextView(this).apply {
                         text = tag
-                        textSize = 10.5f
+                        textSize = 11.5f
                         typeface = AppleUiComponents.MEDIUM
-                        setTextColor(Color.parseColor(fgHex))
-                        background = roundedRect(Color.parseColor(bgHex), dpF(99f), Color.parseColor(fgHex), 0)
-                        setPadding(dp(9), dp(2), dp(9), dp(2))
+                        setTextColor(colors.textSecondary)
+                        background = roundedRect(colors.surfaceSecondary, dpF(99f))
+                        setPadding(dp(11), dp(3), dp(11), dp(3))
                     },
                     LinearLayout.LayoutParams(-2, -2).apply { if (idx > 0) leftMargin = dp(6) },
                 )
@@ -542,15 +738,6 @@ class InCallActivity : Activity() {
             voiceBadgesRow.visibility = View.GONE
         }
 
-        // Proximity sensor screen-off is safely managed by ClipBridgeInCallService
         ClipBridgeInCallService.updateProximityForCall(this)
-
-        val held = ClipBridgeInCallService.isCallOnHold()
-        holdBtn.circle.background = ovalDrawable(Color.parseColor(if (held) "#0A84FF" else "#2C354A"))
-        holdBtn.label.text = if (held) "Resume" else "Hold"
-
-        val canMerge = ClipBridgeInCallService.canMergeCalls()
-        mergeBtn.root.alpha = if (canMerge) 1f else 0.45f
-        mergeBtn.circle.background = ovalDrawable(Color.parseColor(if (canMerge) "#30D158" else "#2C354A"))
     }
 }

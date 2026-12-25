@@ -6,6 +6,7 @@ import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -41,12 +42,14 @@ import com.clipbridge.app.core.SmartClassifier
 import kotlin.concurrent.thread
 
 /**
- * Full-featured, pixel-aligned Clipy Remote & Local Phone Dialer:
- *   - Qualifies as Android Default Phone App (with ClipBridgeInCallService + InCallActivity
- *     handling incoming & active local calls when set as default on Moto Z2 Force!).
- *   - 3 clean tabs: Keypad | Recents | Contacts.
- *   - Save new contacts directly via Android's ContactsContract Insert sheet (zero WRITE_CONTACTS needed!).
- *   - Symmetrical square circular keypad (fixes non-circular oval distortion & vertical digit shift).
+ * Reference-inspired Phone Dialer for ClipBridge (Light, Dark & System themes).
+ *   - Clean header ("Phone" + connection chip + Search + Settings menu)
+ *   - Top pill tabs: Keypad | Recents | Contacts (airy, zero double-bar clutter)
+ *   - Centered typed number + backspace + live Smart Suggestions card
+ *   - Minimal borderless 3x4 keypad with generous whitespace
+ *   - Plain-English "Calling via: [Device]" selector + prominent Call capsule
+ *   - Instant fallback "This phone" button so user can dial locally anytime
+ *   - Zero hardcoded device names; full Default Phone App support preserved
  */
 class CallBridgeDialerActivity : Activity() {
 
@@ -70,11 +73,11 @@ class CallBridgeDialerActivity : Activity() {
     private var digits = StringBuilder()
     private var addCallMode = false
     private var autoDispatchRunnable: Runnable? = null
+    private var autoHideEndedRunnable: Runnable? = null
     private var allContacts: List<ContactEntry> = emptyList()
     private var contactQuery: String = ""
 
     // Chrome
-    private lateinit var defaultBtn: TextView
     private lateinit var statusPill: TextView
     private lateinit var liveCard: LinearLayout
     private lateinit var liveHeadline: TextView
@@ -85,18 +88,26 @@ class CallBridgeDialerActivity : Activity() {
     private lateinit var keypadPane: LinearLayout
     private lateinit var recentsPane: LinearLayout
     private lateinit var contactsPane: LinearLayout
-    private lateinit var tabButtons: Map<DialerTab, LinearLayout>
+    private lateinit var tabPills: Map<DialerTab, TextView>
 
     // Keypad widgets
     private lateinit var numberDisplay: TextView
+    private lateinit var backspaceBtn: TextView
     private lateinit var addContactChip: TextView
+    private lateinit var suggestionSection: LinearLayout
+    private lateinit var suggestionCard: LinearLayout
+    private lateinit var suggestionInitial: TextView
+    private lateinit var suggestionName: TextView
+    private lateinit var suggestionNumber: TextView
+    private lateinit var targetChip: TextView
+    private lateinit var localCallBtn: TextView
     private lateinit var primaryCallBtn: LinearLayout
     private lateinit var primaryCallBtnLabel: TextView
-    private lateinit var targetChip: TextView
 
     // Recents & Contacts widgets
     private lateinit var recentsWrap: LinearLayout
     private lateinit var contactsWrap: LinearLayout
+    private var contactSearchBox: EditText? = null
 
     private val dialUiListener: () -> Unit = {
         runOnUiThread { renderStatus() }
@@ -109,6 +120,9 @@ class CallBridgeDialerActivity : Activity() {
         metrics = LayoutMetrics.of(this)
         buildUi()
         handleIncomingIntent(intent)
+        if (Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+            preloadContactsSilently()
+        }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -130,8 +144,8 @@ class CallBridgeDialerActivity : Activity() {
                 }
             } catch (_: Throwable) {}
         }
-        renderDefaultDialerBadge()
         renderStatus()
+        updateSmartSuggestion()
         renderRecents()
         if (activeTab == DialerTab.CONTACTS) loadContactsAsync()
     }
@@ -143,6 +157,7 @@ class CallBridgeDialerActivity : Activity() {
 
     override fun onDestroy() {
         cancelAutoDispatch()
+        autoHideEndedRunnable?.let { handler.removeCallbacks(it) }
         super.onDestroy()
     }
 
@@ -151,7 +166,7 @@ class CallBridgeDialerActivity : Activity() {
         addCallMode = intent.getBooleanExtra(EXTRA_ADD_CALL, false)
         if (addCallMode) {
             selectTab(DialerTab.KEYPAD)
-            showLiveCard("Add Call (Conference)", "Dial a 2nd number to merge with your active call", showEnd = false)
+            showLiveCard("Add a call", "Dial a 2nd number to merge with your active call", showEnd = false)
             return
         }
         val alreadyStarted = intent.getStringExtra(EXTRA_REMOTE_STARTED_NUMBER)
@@ -160,7 +175,7 @@ class CallBridgeDialerActivity : Activity() {
             digits.append(alreadyStarted)
             updateNumberDisplay()
             selectTab(DialerTab.KEYPAD)
-            showLiveCard("Call Transferred", ClipBridgeService.lastDialStatus.ifBlank { "Dialing on paired phone…" }, showEnd = true)
+            showLiveCard("Calling on ${targetPhoneName()}", ClipBridgeService.lastDialStatus.ifBlank { "Dialing on your paired phone…" }, showEnd = true)
             return
         }
         val uriData = intent.data
@@ -175,8 +190,8 @@ class CallBridgeDialerActivity : Activity() {
                     scheduleRemoteTransfer(clean)
                 } else {
                     showLiveCard(
-                        "Peer Not Connected",
-                        "Connect your SIM phone in ClipBridge to transfer calls, or tap Local below.",
+                        "Other phone not connected",
+                        "Connect your paired phone in ClipBridge, or tap 'This phone' below.",
                         showEnd = false,
                     )
                 }
@@ -186,16 +201,16 @@ class CallBridgeDialerActivity : Activity() {
 
     private fun scheduleRemoteTransfer(cleanNumber: String) {
         cancelAutoDispatch()
-        val peer = ClipBridgeService.peerName ?: "SIM phone"
+        val peer = targetPhoneName()
         if (ClipBridgePrefs.isRemoteDialInstant(this)) {
             ClipBridgeService.sendRemoteDial(this, cleanNumber)
-            showLiveCard("Calling via $peer…", "Encrypted call request sent", showEnd = true)
+            showLiveCard("Calling on $peer…", "Sent securely over Bluetooth", showEnd = true)
             return
         }
-        showLiveCard("Calling via $peer in 1s…", "Tap Cancel / Local to abort", showEnd = false)
+        showLiveCard("Calling on $peer in 1s…", "Tap 'This phone' or Dismiss to cancel", showEnd = false)
         val r = Runnable {
             ClipBridgeService.sendRemoteDial(this, cleanNumber)
-            showLiveCard("Calling via $peer…", "Waiting for SIM phone…", showEnd = true)
+            showLiveCard("Calling on $peer…", "Waiting for phone to dial…", showEnd = true)
         }
         autoDispatchRunnable = r
         handler.postDelayed(r, 1100L)
@@ -219,85 +234,117 @@ class CallBridgeDialerActivity : Activity() {
             setBackgroundColor(colors.background)
         }
 
-        // Top Bar: ‹ Back | Default Dialer Pill | Live Connection Pill
+        // Clean reference header: "Phone" + live status chip | Search | More menu
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(metrics.screenPadH), dp(8), dp(metrics.screenPadH), dp(6))
+            setPadding(dp(metrics.screenPadH), dp(10), dp(metrics.screenPadH), dp(8))
         }
         topBar.addView(TextView(this).apply {
-            text = "‹ Back"
-            textSize = 15.5f
+            text = "Phone"
+            textSize = if (metrics.isCompact) 22f else 25f
             typeface = AppleUiComponents.MEDIUM
-            setTextColor(colors.primary)
-            setPadding(dp(2), dp(6), dp(8), dp(6))
-            attachSoftPress()
-            setOnClickListener { finish() }
+            setTextColor(colors.textPrimary)
         })
-        topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        defaultBtn = TextView(this).apply {
-            text = "Set Default"
-            textSize = 11f
-            typeface = AppleUiComponents.MEDIUM
-            setPadding(dp(10), dp(5), dp(10), dp(5))
-            attachSoftPress()
-            setOnClickListener { requestDefaultDialer() }
-        }
-        topBar.addView(defaultBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
         statusPill = TextView(this).apply {
-            textSize = 11f
+            textSize = 11.5f
             typeface = AppleUiComponents.MEDIUM
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Phone connection status"
+            setOnClickListener { showConnectionSheet() }
         }
-        topBar.addView(statusPill)
+        topBar.addView(statusPill, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) })
+        topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         topBar.addView(
-            AppleUiComponents.compactIconCircle(this, R.drawable.ic_settings, colors.textPrimary, colors.surfaceSecondary, 30) {
+            AppleUiComponents.compactIconCircle(this, R.drawable.ic_link_chain, colors.textPrimary, Color.TRANSPARENT, 36, "Connect & paired devices") {
+                showConnectionSheet()
+            },
+        )
+        topBar.addView(
+            AppleUiComponents.compactIconCircle(this, R.drawable.ic_settings, colors.textPrimary, Color.TRANSPARENT, 36, "Phone Call Sharing") {
                 showCallSettingsSheet()
             },
-            LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(6) },
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(2) },
+        )
+        topBar.addView(
+            AppleUiComponents.compactIconCircle(this, R.drawable.ic_more_horiz, colors.textPrimary, Color.TRANSPARENT, 36, "More options") {
+                showMoreDialerMenu()
+            },
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(2) },
         )
         shell.addView(topBar)
 
-        // Shared Live Remote Call Card (appears only when transferring / active)
+        // Reference top pill tabs: Keypad | Recents | Contacts
+        val tabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(metrics.screenPadH), dp(2), dp(metrics.screenPadH), dp(10))
+        }
+        val map = mutableMapOf<DialerTab, TextView>()
+        listOf(
+            DialerTab.KEYPAD to "Keypad",
+            DialerTab.RECENTS to "Recents",
+            DialerTab.CONTACTS to "Contacts",
+        ).forEach { (tab, label) ->
+            val pill = TextView(this).apply {
+                text = label
+                textSize = 13.5f
+                typeface = AppleUiComponents.MEDIUM
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                isClickable = true
+                isFocusable = true
+                attachSoftPress()
+                setOnClickListener { selectTab(tab) }
+            }
+            map[tab] = pill
+            tabRow.addView(pill, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
+        }
+        tabPills = map
+        shell.addView(tabRow)
+
+        // Live call status card (appears only during active/transferring/ended calls)
         val liveHost = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(metrics.screenPadH), 0, dp(metrics.screenPadH), 0)
         }
-        liveCard = AppleUiComponents.groupedCard(this, colors, metrics, padV = 10).apply { visibility = View.GONE }
+        liveCard = AppleUiComponents.groupedCard(this, colors, metrics, padV = 12).apply { visibility = View.GONE }
         liveHeadline = TextView(this).apply {
-            textSize = 14.5f
+            textSize = 15f
             typeface = AppleUiComponents.MEDIUM
             gravity = Gravity.CENTER
             setTextColor(colors.textPrimary)
         }
         liveDetail = TextView(this).apply {
-            textSize = 12f
+            textSize = 12.5f
             gravity = Gravity.CENTER
             setTextColor(colors.textSecondary)
-            setPadding(0, dp(2), 0, dp(8))
+            setPadding(0, dp(2), 0, dp(10))
         }
         val liveBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        liveEndBtn = AppleUiComponents.primaryButton(this, "End Call", colors, metrics, fillColor = colors.danger, heightDp = 36) {
+        liveEndBtn = AppleUiComponents.primaryButton(this, "End Call", colors, metrics, fillColor = colors.danger, heightDp = 38) {
             cancelAutoDispatch()
             ClipBridgeService.endRemoteDial(this)
         }
-        liveBtns.addView(liveEndBtn, LinearLayout.LayoutParams(0, dp(36), 1f).apply { rightMargin = dp(8) })
+        liveBtns.addView(liveEndBtn, LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(8) })
         liveBtns.addView(
-            AppleUiComponents.secondaryButton(this, "Dismiss", colors, metrics, heightDp = 34) {
+            AppleUiComponents.secondaryButton(this, "Dismiss", colors, metrics, heightDp = 38) {
                 cancelAutoDispatch()
                 liveCard.visibility = View.GONE
+                ClipBridgeService.clearDialStatus()
             },
-            LinearLayout.LayoutParams(0, dp(34), 1f),
+            LinearLayout.LayoutParams(0, dp(38), 1f),
         )
         liveCard.addView(liveHeadline)
         liveCard.addView(liveDetail)
         liveCard.addView(liveBtns)
-        liveHost.addView(liveCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        liveHost.addView(liveCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         shell.addView(liveHost)
 
-        // Tab content host
         val paneHost = FrameLayout(this)
         keypadPane = buildKeypadPane()
         recentsPane = buildRecentsPane()
@@ -306,42 +353,6 @@ class CallBridgeDialerActivity : Activity() {
         paneHost.addView(recentsPane, FrameLayout.LayoutParams(-1, -1))
         paneHost.addView(contactsPane, FrameLayout.LayoutParams(-1, -1))
         shell.addView(paneHost, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        // Clean 3-tab bottom bar (Keypad | Recents | Contacts)
-        val bottomDivider = View(this).apply { setBackgroundColor(colors.divider) }
-        shell.addView(bottomDivider, LinearLayout.LayoutParams(-1, 1))
-        val navBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(colors.surfaceTranslucent)
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-        }
-        val map = mutableMapOf<DialerTab, LinearLayout>()
-        listOf(
-            Triple(DialerTab.KEYPAD, R.drawable.ic_phone, "Keypad"),
-            Triple(DialerTab.RECENTS, R.drawable.ic_history, "Recents"),
-            Triple(DialerTab.CONTACTS, R.drawable.ic_copy, "Contacts"),
-        ).forEach { (tab, icon, lbl) ->
-            val btn = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                isClickable = true
-                isFocusable = true
-                setPadding(dp(4), dp(4), dp(4), dp(4))
-                addView(ImageView(this@CallBridgeDialerActivity).apply { setImageResource(icon) }, LinearLayout.LayoutParams(dp(20), dp(20)))
-                addView(TextView(this@CallBridgeDialerActivity).apply {
-                    text = lbl
-                    textSize = 11f
-                    typeface = AppleUiComponents.MEDIUM
-                    gravity = Gravity.CENTER
-                    setPadding(0, dp(2), 0, 0)
-                })
-                setOnClickListener { selectTab(tab) }
-            }
-            map[tab] = btn
-            navBar.addView(btn, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        tabButtons = map
-        shell.addView(navBar)
 
         shell.setOnApplyWindowInsetsListener { _, insets ->
             val (topPad, botPad, leftPad, rightPad) = if (Build.VERSION.SDK_INT >= 30) {
@@ -352,8 +363,9 @@ class CallBridgeDialerActivity : Activity() {
                 @Suppress("DEPRECATION")
                 listOf(insets.systemWindowInsetTop, insets.systemWindowInsetBottom, insets.systemWindowInsetLeft, insets.systemWindowInsetRight)
             }
-            topBar.setPadding(dp(metrics.screenPadH) + leftPad, topPad + dp(6), dp(metrics.screenPadH) + rightPad, dp(6))
-            navBar.setPadding(dp(8) + leftPad, dp(6), dp(8) + rightPad, botPad + dp(6))
+            topBar.setPadding(dp(metrics.screenPadH) + leftPad, topPad + dp(8), dp(metrics.screenPadH) + rightPad, dp(6))
+            tabRow.setPadding(dp(metrics.screenPadH) + leftPad, dp(2), dp(metrics.screenPadH) + rightPad, dp(8))
+            paneHost.setPadding(leftPad, 0, rightPad, botPad)
             insets
         }
         setContentView(shell)
@@ -368,42 +380,39 @@ class CallBridgeDialerActivity : Activity() {
     }
 
     private fun buildKeypadPane(): LinearLayout {
+        val compact = resources.configuration.screenHeightDp <= 660
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(metrics.screenPadH), dp(if (metrics.isCompact) 4 else 12), dp(metrics.screenPadH), dp(12))
+            setPadding(dp(metrics.screenPadH), dp(if (compact) 4 else 14), dp(metrics.screenPadH), dp(if (compact) 16 else 24))
         }
 
-        // Number display + Save Contact pill
-        val dispWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            minimumHeight = dp(if (metrics.isCompact) 66 else 84)
-            setPadding(dp(8), dp(4), dp(8), dp(6))
-        }
-        val dispRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // Dead-centered typed number display + end-aligned backspace icon
+        val dispRow = FrameLayout(this).apply {
+            minimumHeight = dp(if (compact) 52 else 68)
+            setPadding(dp(8), dp(4), dp(4), dp(4))
         }
         numberDisplay = TextView(this).apply {
             hint = "Enter number"
-            textSize = if (metrics.isCompact) 26f else 31f
+            textSize = if (compact) 28f else 33f
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.START
-            typeface = AppleUiComponents.MEDIUM
+            typeface = AppleUiComponents.REGULAR
             setTextColor(colors.textPrimary)
             setHintTextColor(colors.textTertiary)
+            setPadding(dp(42), 0, dp(42), 0)
         }
-        dispRow.addView(numberDisplay, LinearLayout.LayoutParams(0, -2, 1f))
-        dispRow.addView(TextView(this).apply {
+        backspaceBtn = TextView(this).apply {
             text = "⌫"
-            textSize = 22f
+            textSize = 21f
             gravity = Gravity.CENTER
             setTextColor(colors.textSecondary)
-            setPadding(dp(10), dp(4), dp(6), dp(4))
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+            visibility = View.INVISIBLE
+            isClickable = true
             attachSoftPress()
             setOnClickListener {
                 if (digits.isNotEmpty()) {
@@ -416,79 +425,120 @@ class CallBridgeDialerActivity : Activity() {
                 updateNumberDisplay()
                 true
             }
-        })
-        dispWrap.addView(dispRow, LinearLayout.LayoutParams(-1, -2))
+        }
+        dispRow.addView(numberDisplay, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        dispRow.addView(backspaceBtn, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
+        body.addView(dispRow, LinearLayout.LayoutParams(-1, -2))
 
         addContactChip = TextView(this).apply {
-            text = "+ Save to Contacts"
+            text = "+ Save contact"
             textSize = 12f
             typeface = AppleUiComponents.MEDIUM
             setTextColor(colors.primary)
             setPadding(dp(12), dp(4), dp(12), dp(4))
             background = roundedRect(colors.primaryTint, dpF(99f))
-            visibility = View.INVISIBLE
+            visibility = View.GONE
             attachSoftPress()
             setOnClickListener {
                 val raw = RemoteCallPolicy.sanitizeDialNumber(digits.toString()) ?: return@setOnClickListener
                 openSaveContactSheet(raw)
             }
         }
-        dispWrap.addView(addContactChip, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
-        body.addView(dispWrap, LinearLayout.LayoutParams(-1, -2))
+        body.addView(addContactChip, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(6) })
 
-        targetChip = TextView(this).apply {
-            textSize = 11.5f
+        // Smart Suggestions card (matches reference screen 3!)
+        suggestionSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(if (compact) 4 else 10), 0, dp(if (compact) 6 else 12))
+        }
+        suggestionSection.addView(TextView(this).apply {
+            text = "Smart suggestion"
+            textSize = 12f
             typeface = AppleUiComponents.MEDIUM
             setTextColor(colors.textSecondary)
-            setPadding(dp(12), dp(4), dp(12), dp(4))
-            background = roundedRect(colors.surfaceSecondary, dpF(99f))
+            setPadding(dp(4), 0, 0, dp(6))
+        })
+        suggestionCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedRect(colors.surface, dpF(20f), colors.divider, 1)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            isClickable = true
+            isFocusable = true
             attachSoftPress()
-            setOnClickListener { showTargetPicker() }
         }
-        body.addView(targetChip, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
-
-        body.addView(View(this), LinearLayout.LayoutParams(1, 0, 0.35f))
-
-        // Pixel-perfect SQUARE circular 3x4 keypad (tightened on 16:9 so Call buttons never clip!)
-        val keyDp = when {
-            metrics.heightDp <= 660 -> 54
-            metrics.isCompact -> 62
-            else -> 74
+        suggestionInitial = TextView(this).apply {
+            textSize = 15f
+            typeface = AppleUiComponents.MEDIUM
+            gravity = Gravity.CENTER
+            setTextColor(colors.primary)
+            background = ovalDrawable(colors.primaryTint)
         }
-        val gapH = if (metrics.isCompact) 14 else 18
-        val gapV = if (metrics.isCompact) 7 else 12
+        val sugCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+        }
+        suggestionName = TextView(this).apply {
+            textSize = 14.5f
+            typeface = AppleUiComponents.MEDIUM
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(colors.textPrimary)
+        }
+        suggestionNumber = TextView(this).apply {
+            textSize = 12.5f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(colors.textSecondary)
+        }
+        sugCol.addView(suggestionName)
+        sugCol.addView(suggestionNumber)
+        suggestionCard.addView(suggestionInitial, LinearLayout.LayoutParams(dp(38), dp(38)))
+        suggestionCard.addView(sugCol, LinearLayout.LayoutParams(0, -2, 1f))
+        suggestionCard.addView(
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_phone)
+                setColorFilter(colors.primary)
+            },
+            LinearLayout.LayoutParams(dp(18), dp(18)),
+        )
+        suggestionSection.addView(suggestionCard, LinearLayout.LayoutParams(-1, -2))
+        body.addView(suggestionSection, LinearLayout.LayoutParams(-1, -2))
+
+        body.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+
+        // Airy borderless 3x4 keypad (matches reference screen 3!)
         val rows = listOf(
             listOf("1" to " ", "2" to "ABC", "3" to "DEF"),
             listOf("4" to "GHI", "5" to "JKL", "6" to "MNO"),
             listOf("7" to "PQRS", "8" to "TUV", "9" to "WXYZ"),
             listOf("*" to " ", "0" to "+", "#" to " "),
         )
+        val rowH = dp(if (compact) 54 else 68)
         rows.forEach { rowItems ->
             val r = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
             }
-            rowItems.forEachIndexed { colIdx, (main, sub) ->
-                val circle = LinearLayout(this).apply {
+            rowItems.forEach { (main, sub) ->
+                val keyView = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    background = ovalDrawable(colors.surface, colors.divider, 1)
-                    if (!colors.isDark) applyElevation(this, dpF(2f))
                     isClickable = true
                     isFocusable = true
                     attachSoftPress()
                     addView(TextView(this@CallBridgeDialerActivity).apply {
                         text = main
-                        textSize = if (metrics.isCompact) 24f else 27f
+                        textSize = if (compact) 26f else 31f
                         includeFontPadding = false
                         gravity = Gravity.CENTER
-                        typeface = AppleUiComponents.MEDIUM
+                        typeface = AppleUiComponents.REGULAR
                         setTextColor(colors.textPrimary)
                     })
-                    // Keep sub-label view present on EVERY key so 1, *, # never shift vertically!
                     addView(TextView(this@CallBridgeDialerActivity).apply {
                         text = sub
-                        textSize = 9.5f
+                        textSize = 10f
                         includeFontPadding = false
                         gravity = Gravity.CENTER
                         setTextColor(colors.textSecondary)
@@ -510,54 +560,47 @@ class CallBridgeDialerActivity : Activity() {
                         }
                     }
                 }
-                r.addView(
-                    circle,
-                    LinearLayout.LayoutParams(dp(keyDp), dp(keyDp)).apply {
-                        leftMargin = if (colIdx == 0) 0 else dp(gapH)
-                    },
-                )
+                r.addView(keyView, LinearLayout.LayoutParams(0, rowH, 1f))
             }
-            body.addView(r, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(gapV) })
+            body.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(if (compact) 2 else 6) })
         }
 
-        // Sleek capsule pill Call Row (never boxy, never clips icon/text, Local ALWAYS uses THIS device's SIM!)
-        val rowWidth = dp(keyDp * 3 + gapH * 2)
-        val callRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // Plain-English target chip
+        targetChip = TextView(this).apply {
+            textSize = 12f
+            typeface = AppleUiComponents.MEDIUM
+            setTextColor(colors.textSecondary)
+            setPadding(dp(14), dp(5), dp(14), dp(5))
+            background = roundedRect(colors.surfaceSecondary, dpF(99f))
+            attachSoftPress()
+            setOnClickListener { showTargetPicker() }
         }
-        val localBtn = LinearLayout(this).apply {
+        body.addView(targetChip, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(if (compact) 4 else 8); bottomMargin = dp(if (compact) 10 else 14) })
+
+        // Prominent rounded Call capsule (reference style) + clean "This phone" pill beside it
+        val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+        }
+        localCallBtn = TextView(this).apply {
+            text = "This phone"
+            textSize = 13f
+            typeface = AppleUiComponents.MEDIUM
+            gravity = Gravity.CENTER
+            setTextColor(colors.primary)
+            background = roundedRect(colors.primaryTint, dpF(99f))
+            setPadding(dp(16), 0, dp(16), 0)
             isClickable = true
             isFocusable = true
-            setPadding(dp(10), 0, dp(10), 0)
-            background = roundedRect(colors.primaryTint, dpF(99f), colors.primary, 0)
             attachSoftPress()
-            addView(
-                ImageView(this@CallBridgeDialerActivity).apply {
-                    setImageResource(R.drawable.ic_phone)
-                    setColorFilter(colors.primary)
-                },
-                LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(5) },
-            )
-            addView(
-                TextView(this@CallBridgeDialerActivity).apply {
-                    text = "Local"
-                    textSize = 13f
-                    typeface = AppleUiComponents.MEDIUM
-                    maxLines = 1
-                    setTextColor(colors.primary)
-                },
-            )
             setOnClickListener {
                 val clean = RemoteCallPolicy.sanitizeDialNumber(digits.toString())
                 if (clean == null) toast("Enter a valid number") else dialLocally(clean)
             }
         }
         primaryCallBtnLabel = TextView(this).apply {
-            text = if (addCallMode) "Add to Call" else "Call ${targetPhoneName()}"
-            textSize = 13f
+            text = "Call"
+            textSize = 15f
             typeface = AppleUiComponents.MEDIUM
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -566,10 +609,10 @@ class CallBridgeDialerActivity : Activity() {
         primaryCallBtn = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            background = roundedRect(colors.primary, dpF(99f))
             isClickable = true
             isFocusable = true
-            setPadding(dp(12), 0, dp(12), 0)
-            background = roundedRect(colors.success, dpF(99f))
+            setPadding(dp(22), 0, dp(22), 0)
             if (!colors.isDark) applyElevation(this, dpF(2f))
             attachSoftPress()
             addView(
@@ -577,7 +620,7 @@ class CallBridgeDialerActivity : Activity() {
                     setImageResource(R.drawable.ic_phone)
                     setColorFilter(colors.onPrimary)
                 },
-                LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(6) },
+                LinearLayout.LayoutParams(dp(18), dp(18)).apply { rightMargin = dp(8) },
             )
             addView(primaryCallBtnLabel)
             setOnClickListener {
@@ -591,15 +634,22 @@ class CallBridgeDialerActivity : Activity() {
                     finish()
                     return@setOnClickListener
                 }
-                ClipBridgeService.sendRemoteDial(this@CallBridgeDialerActivity, clean, ClipBridgePrefs.getRemoteDialTargetId(this@CallBridgeDialerActivity))
-                showLiveCard("Dialing via ${targetPhoneName()}…", "Encrypted call request sent", showEnd = true)
+                if (ClipBridgeService.isConnected && ClipBridgeService.hasTrustedConnectedPeer()) {
+                    ClipBridgeService.sendRemoteDial(
+                        this@CallBridgeDialerActivity,
+                        clean,
+                        ClipBridgePrefs.getRemoteDialTargetId(this@CallBridgeDialerActivity),
+                    )
+                    showLiveCard("Calling on ${targetPhoneName()}…", "Sent securely over Bluetooth", showEnd = true)
+                } else {
+                    dialLocally(clean)
+                }
             }
         }
-        callRow.addView(localBtn, LinearLayout.LayoutParams(0, dp(40), 0.36f).apply { rightMargin = dp(10) })
-        callRow.addView(primaryCallBtn, LinearLayout.LayoutParams(0, dp(40), 0.64f))
-        body.addView(callRow, LinearLayout.LayoutParams(rowWidth, -2).apply { topMargin = dp(6) })
+        btnRow.addView(localCallBtn, LinearLayout.LayoutParams(-2, dp(50)).apply { rightMargin = dp(10) })
+        btnRow.addView(primaryCallBtn, LinearLayout.LayoutParams(0, dp(50), 1f))
+        body.addView(btnRow, LinearLayout.LayoutParams(-1, -2))
 
-        body.addView(View(this), LinearLayout.LayoutParams(1, 0, 0.5f))
         scroll.addView(body)
         root.addView(scroll, LinearLayout.LayoutParams(-1, -1))
         return root
@@ -610,15 +660,8 @@ class CallBridgeDialerActivity : Activity() {
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(metrics.screenPadH), dp(8), dp(metrics.screenPadH), dp(18))
+            setPadding(dp(metrics.screenPadH), dp(4), dp(metrics.screenPadH), dp(24))
         }
-        content.addView(TextView(this).apply {
-            text = "Recents"
-            textSize = 24f
-            typeface = AppleUiComponents.MEDIUM
-            setTextColor(colors.textPrimary)
-            setPadding(0, 0, 0, dp(10))
-        })
         recentsWrap = AppleUiComponents.groupedCard(this, colors, metrics, padV = 4)
         content.addView(recentsWrap)
         scroll.addView(content)
@@ -631,33 +674,12 @@ class CallBridgeDialerActivity : Activity() {
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(metrics.screenPadH), dp(8), dp(metrics.screenPadH), dp(18))
+            setPadding(dp(metrics.screenPadH), dp(4), dp(metrics.screenPadH), dp(24))
         }
-        val head = LinearLayout(this).apply {
+        val searchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(10))
         }
-        head.addView(TextView(this).apply {
-            text = "Contacts"
-            textSize = 24f
-            typeface = AppleUiComponents.MEDIUM
-            setTextColor(colors.textPrimary)
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(
-            TextView(this).apply {
-                text = "+ New"
-                textSize = 13.5f
-                typeface = AppleUiComponents.MEDIUM
-                setTextColor(colors.onPrimary)
-                background = roundedRect(colors.primary, dpF(99f))
-                setPadding(dp(14), dp(6), dp(14), dp(6))
-                attachSoftPress()
-                setOnClickListener { openSaveContactSheet("") }
-            },
-        )
-        content.addView(head)
-
         val searchBox = EditText(this).apply {
             hint = "Search contacts or numbers…"
             inputType = InputType.TYPE_CLASS_TEXT
@@ -665,8 +687,8 @@ class CallBridgeDialerActivity : Activity() {
             textSize = 14f
             setTextColor(colors.textPrimary)
             setHintTextColor(colors.textTertiary)
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-            background = roundedRect(colors.surface, dpF(12f), colors.divider, 1)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            background = roundedRect(colors.surface, dpF(14f), colors.divider, 1)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -676,7 +698,21 @@ class CallBridgeDialerActivity : Activity() {
                 override fun afterTextChanged(s: Editable?) {}
             })
         }
-        content.addView(searchBox, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        contactSearchBox = searchBox
+        searchRow.addView(searchBox, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        searchRow.addView(
+            TextView(this).apply {
+                text = "+ New"
+                textSize = 13f
+                typeface = AppleUiComponents.MEDIUM
+                setTextColor(colors.onPrimary)
+                background = roundedRect(colors.primary, dpF(14f))
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                attachSoftPress()
+                setOnClickListener { openSaveContactSheet("") }
+            },
+        )
+        content.addView(searchRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         contactsWrap = AppleUiComponents.groupedCard(this, colors, metrics, padV = 4)
         content.addView(contactsWrap)
         scroll.addView(content)
@@ -689,18 +725,61 @@ class CallBridgeDialerActivity : Activity() {
         keypadPane.visibility = if (tab == DialerTab.KEYPAD) View.VISIBLE else View.GONE
         recentsPane.visibility = if (tab == DialerTab.RECENTS) View.VISIBLE else View.GONE
         contactsPane.visibility = if (tab == DialerTab.CONTACTS) View.VISIBLE else View.GONE
-        tabButtons.forEach { (t, btn) ->
+        tabPills.forEach { (t, pill) ->
             val on = t == tab
-            (btn.getChildAt(0) as? ImageView)?.setColorFilter(if (on) colors.primary else colors.textTertiary)
-            (btn.getChildAt(1) as? TextView)?.setTextColor(if (on) colors.primary else colors.textTertiary)
+            pill.setTextColor(if (on) colors.primary else colors.textSecondary)
+            pill.background = roundedRect(if (on) colors.primaryTint else Color.TRANSPARENT, dpF(99f))
         }
         if (tab == DialerTab.RECENTS) renderRecents()
         if (tab == DialerTab.CONTACTS) loadContactsAsync()
     }
 
     private fun updateNumberDisplay() {
-        numberDisplay.text = digits.toString()
-        addContactChip.visibility = if (RemoteCallPolicy.sanitizeDialNumber(digits.toString()) != null) View.VISIBLE else View.INVISIBLE
+        val raw = digits.toString()
+        numberDisplay.text = raw
+        backspaceBtn.visibility = if (raw.isNotEmpty()) View.VISIBLE else View.INVISIBLE
+        addContactChip.visibility = if (RemoteCallPolicy.sanitizeDialNumber(raw) != null) View.VISIBLE else View.GONE
+        updateSmartSuggestion()
+    }
+
+    private fun updateSmartSuggestion() {
+        val typed = digits.toString().filter { it.isDigit() }
+        val match: ContactEntry? = when {
+            typed.isNotEmpty() -> {
+                allContacts.firstOrNull { it.number.filter { c -> c.isDigit() }.contains(typed) }
+                    ?: RecentClipStore.items
+                        .firstOrNull { SmartClassifier.looksLikePhoneNumber(it.text) && it.text.filter { c -> c.isDigit() }.contains(typed) }
+                        ?.let { item ->
+                            val norm = SmartClassifier.normalizePhoneNumber(item.text)
+                            val (n, _) = ClipBridgeInCallService.resolveCallerDisplay(this, norm)
+                            ContactEntry(n, norm)
+                        }
+            }
+            else -> {
+                RecentClipStore.items
+                    .firstOrNull { SmartClassifier.looksLikePhoneNumber(it.text) }
+                    ?.let { item ->
+                        val norm = SmartClassifier.normalizePhoneNumber(item.text)
+                        val (n, _) = ClipBridgeInCallService.resolveCallerDisplay(this, norm)
+                        ContactEntry(n, norm)
+                    }
+            }
+        }
+
+        if (match == null) {
+            suggestionSection.visibility = View.GONE
+            return
+        }
+        suggestionSection.visibility = View.VISIBLE
+        val formatted = SmartClassifier.formatDisplay(match.number, ContentType.PHONE)
+        suggestionName.text = match.name
+        suggestionNumber.text = formatted
+        suggestionInitial.text = match.name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "#"
+        suggestionCard.setOnClickListener {
+            digits.clear()
+            digits.append(match.number)
+            updateNumberDisplay()
+        }
     }
 
     private fun showLiveCard(headline: String, detail: String, showEnd: Boolean) {
@@ -718,8 +797,133 @@ class CallBridgeDialerActivity : Activity() {
             ?: ClipBridgePrefs.getRemoteDialTargetName(this)
             ?: ClipBridgeService.peerName
             ?: trusted.firstOrNull()?.deviceName
-            ?: "Paired Device"
-        return DeviceAvatar.shortDisplayName(raw, maxChars = 13)
+            ?: "paired phone"
+        return DeviceAvatar.shortDisplayName(raw, maxChars = 14)
+    }
+
+    private fun showConnectionSheet() {
+        val connected = ClipBridgeService.isConnected && ClipBridgeService.hasTrustedConnectedPeer()
+        val trusted = DeviceRegistry.getTrustedDevices(this)
+        val peerLabel = ClipBridgeService.peerName ?: trusted.firstOrNull()?.deviceName
+
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(6))
+        }
+
+        val statusCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedRect(
+                if (connected) colors.successTint else colors.surfaceSecondary,
+                dpF(14f),
+            )
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        statusCard.addView(
+            View(this).apply {
+                background = ovalDrawable(if (connected) colors.success else colors.textSecondary)
+            },
+            LinearLayout.LayoutParams(dp(9), dp(9)).apply { rightMargin = dp(10) },
+        )
+        val statusCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        statusCol.addView(TextView(this).apply {
+            text = when {
+                connected -> "Connected to ${peerLabel ?: "paired phone"}"
+                trusted.isNotEmpty() -> "Offline · ${peerLabel ?: "Paired phone"}"
+                else -> "No phone connected"
+            }
+            textSize = 14.5f
+            typeface = AppleUiComponents.MEDIUM
+            setTextColor(if (connected) colors.success else colors.textPrimary)
+        })
+        statusCol.addView(TextView(this).apply {
+            text = when {
+                connected -> "Encrypted local Bluetooth link is active"
+                trusted.isNotEmpty() -> "Tap Connect below to link your paired phone"
+                else -> "Pair your other phone to share calls & clipboard"
+            }
+            textSize = 12f
+            setTextColor(colors.textSecondary)
+            setPadding(0, dp(2), 0, 0)
+        })
+        statusCard.addView(statusCol, LinearLayout.LayoutParams(0, -2, 1f))
+        wrap.addView(statusCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        if (connected) {
+            wrap.addView(
+                AppleUiComponents.secondaryButton(this, "Disconnect", colors, metrics, heightDp = 42, tintColor = colors.danger, bgColor = colors.dangerTint) {
+                    ClipBridgeService.disconnect(this)
+                    toast("Disconnected")
+                    renderStatus()
+                },
+                LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(8) },
+            )
+        } else if (trusted.isNotEmpty()) {
+            wrap.addView(
+                AppleUiComponents.primaryButton(this, "Connect to ${DeviceAvatar.shortDisplayName(trusted.first().deviceName, 16)}", colors, metrics, heightDp = 42) {
+                    val first = trusted.first()
+                    ClipBridgeService.startHost(this)
+                    ClipBridgeService.connectToPeerByIdentity(this, first.deviceId, first.deviceName, first.btAddress.orEmpty())
+                    toast("Connecting to ${first.deviceName}…")
+                },
+                LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(8) },
+            )
+        }
+
+        wrap.addView(
+            AppleUiComponents.settingsActionRow(
+                this, R.drawable.ic_radar, colors.primaryTint, colors.primary,
+                "Add / Pair a phone", "Find nearby over Bluetooth or scan QR", colors, metrics,
+            ) { startActivity(Intent(this, AddDeviceActivity::class.java)) }.root,
+        )
+        wrap.addView(AppleUiComponents.divider(this, colors))
+        wrap.addView(
+            AppleUiComponents.settingsActionRow(
+                this, R.drawable.ic_bt_connected, colors.surfaceSecondary, colors.textPrimary,
+                "Paired devices", "Connect, rename, or forget devices", colors, metrics,
+            ) { startActivity(Intent(this, TrustedDevicesActivity::class.java)) }.root,
+        )
+        wrap.addView(AppleUiComponents.divider(this, colors))
+        wrap.addView(
+            AppleUiComponents.settingsActionRow(
+                this, R.drawable.ic_phone, colors.successTint, colors.success,
+                "Phone Call Sharing", "Choose which phone & SIM makes calls", colors, metrics,
+            ) { showCallSettingsSheet() }.root,
+        )
+
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Connection")
+            .setView(wrap)
+            .setPositiveButton("Open ClipBridge") { _, _ ->
+                startActivity(Intent(this, com.clipbridge.app.MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                })
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showMoreDialerMenu() {
+        val defaultLabel = if (isDefaultDialer()) "Default Phone app (Active)" else "Set as default Phone app"
+        val items = arrayOf("Connection & pairing", "Paired devices", "Phone Call Sharing", defaultLabel, "Open ClipBridge")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Phone")
+            .setItems(items) { _, i ->
+                when (i) {
+                    0 -> showConnectionSheet()
+                    1 -> startActivity(Intent(this, TrustedDevicesActivity::class.java))
+                    2 -> showCallSettingsSheet()
+                    3 -> requestDefaultDialer()
+                    4 -> {
+                        startActivity(Intent(this, com.clipbridge.app.MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                        })
+                        finish()
+                    }
+                }
+            }
+            .show()
     }
 
     private fun showCallSettingsSheet() {
@@ -727,10 +931,33 @@ class CallBridgeDialerActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(8), dp(18), dp(6))
         }
+        val tName = targetPhoneName()
+        val guideCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedRect(colors.surfaceSecondary, dpF(12f))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        guideCard.addView(TextView(this).apply {
+            text = "How it works"
+            textSize = 12.5f
+            typeface = AppleUiComponents.MEDIUM
+            setTextColor(colors.primary)
+        })
+        guideCard.addView(TextView(this).apply {
+            text = "• Phone with your app: turn ON \"Call using $tName\"\n" +
+                "• Phone with your SIM: turn ON \"Make calls from this phone\"\n" +
+                "• Works even when the SIM phone is locked."
+            textSize = 12f
+            setLineSpacing(dpF(2f), 1f)
+            setTextColor(colors.textSecondary)
+            setPadding(0, dp(3), 0, 0)
+        })
+        wrap.addView(guideCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
         val hostRow = AppleUiComponents.settingsToggleRow(
             this,
-            "Allow Remote SIM Calls",
-            "Let trusted paired devices place calls using this phone's SIM",
+            "Make calls from this phone",
+            "Let your paired phone dial using this phone's SIM (works while locked)",
             ClipBridgePrefs.isRemoteDialHostEnabled(this),
             colors,
             metrics,
@@ -743,12 +970,12 @@ class CallBridgeDialerActivity : Activity() {
                 if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) req.add(Manifest.permission.READ_PHONE_STATE)
                 if (req.isNotEmpty()) requestPermissions(req.toTypedArray(), REQ_CALL_PERMS)
             }
-            toast(if (checked) "Remote SIM Calls allowed on this device" else "Remote SIM Calls turned off")
+            toast(if (checked) "This phone can now place shared calls" else "Shared calling turned off")
         }
         val interceptRow = AppleUiComponents.settingsToggleRow(
             this,
-            "Transfer call to ${targetPhoneName()}",
-            "Route outbound calls from this device to ${targetPhoneName()}'s SIM",
+            "Call using $tName",
+            "When you tap Call here, dial from $tName's SIM instead",
             ClipBridgePrefs.isRemoteDialInterceptEnabled(this),
             colors,
             metrics,
@@ -760,18 +987,17 @@ class CallBridgeDialerActivity : Activity() {
                 @Suppress("DEPRECATION")
                 requestPermissions(arrayOf(Manifest.permission.PROCESS_OUTGOING_CALLS), REQ_CALL_PERMS)
             }
-            toast(if (checked) "Call transfer enabled" else "Call transfer off")
+            toast(if (checked) "Calls will dial on $tName" else "Calls will dial on this phone")
         }
         val instantRow = AppleUiComponents.settingsToggleRow(
             this,
-            "Instant call transfer",
-            "Skip the 1-second cancel countdown before dialing",
+            "Dial immediately",
+            "Don't wait 1 second before placing the call",
             ClipBridgePrefs.isRemoteDialInstant(this),
             colors,
             metrics,
-        ) { checked ->
-            ClipBridgePrefs.setRemoteDialInstant(this, checked)
-        }
+        ) { checked -> ClipBridgePrefs.setRemoteDialInstant(this, checked) }
+
         wrap.addView(hostRow.root)
         wrap.addView(AppleUiComponents.divider(this, colors))
         wrap.addView(interceptRow.root)
@@ -781,21 +1007,21 @@ class CallBridgeDialerActivity : Activity() {
         wrap.addView(
             AppleUiComponents.settingsActionRow(
                 this, R.drawable.ic_bt_connected, colors.primaryTint, colors.primary,
-                "Call target device", targetPhoneName(), colors, metrics,
+                "Which phone to call from", tName, colors, metrics,
             ) { showTargetPicker() }.root,
         )
         wrap.addView(AppleUiComponents.divider(this, colors))
         wrap.addView(
             AppleUiComponents.settingsActionRow(
                 this, R.drawable.ic_phone, colors.successTint, colors.success,
-                "Preferred SIM slot", when (ClipBridgePrefs.getRemoteDialSimSlot(this)) {
+                "Which SIM to use", when (ClipBridgePrefs.getRemoteDialSimSlot(this)) {
                     0 -> "SIM 1"
                     1 -> "SIM 2"
                     else -> "Default SIM"
                 }, colors, metrics,
             ) {
                 android.app.AlertDialog.Builder(this)
-                    .setTitle("SIM card for remote calls")
+                    .setTitle("Which SIM to use")
                     .setItems(arrayOf("Default SIM", "SIM 1", "SIM 2")) { _, i ->
                         val slot = when (i) { 1 -> 0; 2 -> 1; else -> -1 }
                         ClipBridgePrefs.setRemoteDialSimSlot(this, slot)
@@ -804,9 +1030,10 @@ class CallBridgeDialerActivity : Activity() {
                     .show()
             }.root,
         )
+        val scroll = ScrollView(this).apply { addView(wrap) }
         android.app.AlertDialog.Builder(this)
-            .setTitle("Remote Calling Settings")
-            .setView(wrap)
+            .setTitle("Phone Call Sharing")
+            .setView(scroll)
             .setPositiveButton("Done", null)
             .show()
     }
@@ -819,25 +1046,37 @@ class CallBridgeDialerActivity : Activity() {
         }
         val names = trusted.map { it.deviceName }.toTypedArray()
         android.app.AlertDialog.Builder(this)
-            .setTitle("Transfer calls to")
+            .setTitle("Which phone to call from")
             .setItems(names) { _, i ->
                 val chosen = trusted[i]
                 ClipBridgePrefs.setRemoteDialTarget(this, chosen.deviceId, chosen.deviceName)
                 renderStatus()
-                toast("Call target: ${chosen.deviceName}")
+                toast("Calls will dial from ${chosen.deviceName}")
             }
             .show()
     }
 
     private fun renderStatus() {
+        val connected = ClipBridgeService.isConnected && ClipBridgeService.hasTrustedConnectedPeer()
         val tName = targetPhoneName()
         if (::primaryCallBtnLabel.isInitialized) {
-            primaryCallBtnLabel.text = if (addCallMode) "Add to Call" else "Call $tName"
+            primaryCallBtnLabel.text = when {
+                addCallMode -> "Add to call"
+                connected -> "Call on $tName"
+                else -> "Call"
+            }
+        }
+        if (::localCallBtn.isInitialized) {
+            localCallBtn.visibility = if (connected && !addCallMode) View.VISIBLE else View.GONE
         }
         if (::targetChip.isInitialized) {
-            targetChip.text = "Transfer call to: $tName ⌄"
+            if (connected && !addCallMode) {
+                targetChip.visibility = View.VISIBLE
+                targetChip.text = "Calling via: $tName ⌄"
+            } else {
+                targetChip.visibility = View.GONE
+            }
         }
-        val connected = ClipBridgeService.isConnected && ClipBridgeService.hasTrustedConnectedPeer()
         if (connected) {
             val shortPeer = DeviceAvatar.shortDisplayName(ClipBridgeService.peerName ?: "Linked", maxChars = 11)
             statusPill.text = "● $shortPeer"
@@ -849,24 +1088,30 @@ class CallBridgeDialerActivity : Activity() {
             statusPill.background = roundedRect(colors.surfaceSecondary, dpF(99f))
         }
         if (ClipBridgeService.lastDialStatus.isNotBlank() && autoDispatchRunnable == null) {
+            val ended = !ClipBridgeService.lastDialActive &&
+                ClipBridgeService.lastDialStatus.contains("ended", ignoreCase = true)
             showLiveCard(
-                if (ClipBridgeService.lastDialActive) "Remote Call Active" else "Remote Call",
+                when {
+                    ClipBridgeService.lastDialActive -> "Calling on $tName"
+                    ended -> "Call Ended"
+                    else -> "Phone Call"
+                },
                 ClipBridgeService.lastDialStatus,
                 showEnd = ClipBridgeService.lastDialActive,
             )
-        }
-    }
-
-    private fun renderDefaultDialerBadge() {
-        val isDefault = isDefaultDialer()
-        if (isDefault) {
-            defaultBtn.text = "✓ Default"
-            defaultBtn.setTextColor(colors.success)
-            defaultBtn.background = roundedRect(colors.successTint, dpF(99f))
-        } else {
-            defaultBtn.text = "Set Default"
-            defaultBtn.setTextColor(colors.primary)
-            defaultBtn.background = roundedRect(colors.primaryTint, dpF(99f))
+            autoHideEndedRunnable?.let { handler.removeCallbacks(it) }
+            if (ended) {
+                val r = Runnable {
+                    if (!isFinishing && !ClipBridgeService.lastDialActive) {
+                        liveCard.visibility = View.GONE
+                        ClipBridgeService.clearDialStatus()
+                    }
+                }
+                autoHideEndedRunnable = r
+                handler.postDelayed(r, 2600L)
+            }
+        } else if (!ClipBridgeService.lastDialActive && autoDispatchRunnable == null) {
+            liveCard.visibility = View.GONE
         }
     }
 
@@ -875,14 +1120,12 @@ class CallBridgeDialerActivity : Activity() {
         return try {
             val tm = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
             tm?.defaultDialerPackage == packageName
-        } catch (_: Throwable) {
-            false
-        }
+        } catch (_: Throwable) { false }
     }
 
     private fun requestDefaultDialer() {
         if (isDefaultDialer()) {
-            toast("Clipy Dialer is already your default Phone app")
+            toast("Already set as your default Phone app")
             return
         }
         try {
@@ -902,7 +1145,7 @@ class CallBridgeDialerActivity : Activity() {
                 startActivityForResult(intent, REQ_DEFAULT_DIALER)
             }
         } catch (_: Throwable) {
-            toast("Open Settings → Apps → Default apps → Phone app to select Clipy Dialer")
+            toast("Open Settings → Apps → Default apps → Phone app")
         }
     }
 
@@ -914,7 +1157,7 @@ class CallBridgeDialerActivity : Activity() {
             }
             startActivity(i)
         } catch (_: Throwable) {
-            toast("No Contacts app available to save contact")
+            toast("No Contacts app available")
         }
     }
 
@@ -925,13 +1168,11 @@ class CallBridgeDialerActivity : Activity() {
             .distinctBy { SmartClassifier.normalizePhoneNumber(it.text) }
             .take(25)
         if (phones.isEmpty()) {
-            recentsWrap.addView(TextView(this).apply {
-                text = "No recent calls or numbers yet"
-                textSize = 13.5f
-                gravity = Gravity.CENTER
-                setTextColor(colors.textSecondary)
-                setPadding(dp(8), dp(24), dp(8), dp(24))
-            })
+            recentsWrap.addView(
+                AppleUiComponents.emptyState(
+                    this, "No recent calls", "Dialed and shared numbers will appear here.", colors, metrics,
+                ),
+            )
             return
         }
         phones.forEachIndexed { idx, item ->
@@ -941,7 +1182,8 @@ class CallBridgeDialerActivity : Activity() {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(2), dp(9), dp(2), dp(9))
+                minimumHeight = dp(56)
+                setPadding(dp(2), dp(8), dp(2), dp(8))
                 isClickable = true
                 attachSoftPress()
                 setOnClickListener {
@@ -949,8 +1191,8 @@ class CallBridgeDialerActivity : Activity() {
                     selectTab(DialerTab.KEYPAD)
                 }
             }
-            row.addView(AppleUiComponents.iconBadge(this, R.drawable.ic_phone, colors.success, colors.successTint, 32, 16))
-            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(6), 0) }
+            row.addView(AppleUiComponents.iconBadge(this, R.drawable.ic_phone, colors.success, colors.successTint, 36, 17))
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
             col.addView(TextView(this).apply {
                 text = if (sub.isNotBlank()) title else formatted
                 textSize = 14.5f
@@ -961,99 +1203,103 @@ class CallBridgeDialerActivity : Activity() {
             })
             col.addView(TextView(this).apply {
                 text = if (sub.isNotBlank()) "$formatted · ${item.status}" else item.status
-                textSize = 11.5f
+                textSize = 12f
                 setTextColor(colors.textSecondary)
             })
             row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(
-                TextView(this).apply {
-                    text = "+"; textSize = 16f; gravity = Gravity.CENTER; setTextColor(colors.primary)
-                    background = ovalDrawable(colors.primaryTint); attachSoftPress()
-                    setOnClickListener { openSaveContactSheet(norm) }
-                },
-                LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(6) },
-            )
-            row.addView(AppleUiComponents.compactIconCircle(this, R.drawable.ic_phone, colors.onPrimary, colors.success, 30) {
+            row.addView(AppleUiComponents.compactIconCircle(this, R.drawable.ic_phone, colors.onPrimary, colors.primary, 36, "Call") {
                 digits.clear(); digits.append(norm); updateNumberDisplay()
-                ClipBridgeService.sendRemoteDial(this, norm)
-                showLiveCard("Dialing via ${ClipBridgeService.peerName ?: "SIM phone"}…", "Encrypted call request sent", showEnd = true)
+                if (ClipBridgeService.isConnected && ClipBridgeService.hasTrustedConnectedPeer()) {
+                    ClipBridgeService.sendRemoteDial(this, norm)
+                    showLiveCard("Calling on ${targetPhoneName()}…", "Sent securely over Bluetooth", showEnd = true)
+                } else {
+                    dialLocally(norm)
+                }
                 selectTab(DialerTab.KEYPAD)
             })
             recentsWrap.addView(row)
-            if (idx < phones.lastIndex) recentsWrap.addView(AppleUiComponents.divider(this, colors, 42))
+            if (idx < phones.lastIndex) recentsWrap.addView(AppleUiComponents.divider(this, colors, 48))
+        }
+    }
+
+    private fun preloadContactsSilently() {
+        thread(name = "cb-contacts-preload") {
+            val loaded = queryContacts()
+            allContacts = loaded
+            runOnUiThread { updateSmartSuggestion() }
         }
     }
 
     private fun loadContactsAsync() {
         if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
             contactsWrap.removeAllViews()
-            contactsWrap.addView(TextView(this).apply {
-                text = "Allow Contacts access to search and dial saved contacts."
-                textSize = 13.5f
-                gravity = Gravity.CENTER
-                setTextColor(colors.textSecondary)
-                setPadding(dp(12), dp(18), dp(12), dp(10))
-            })
             contactsWrap.addView(
-                AppleUiComponents.primaryButton(this, "Allow Contacts", colors, metrics, heightDp = 40) {
-                    requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
-                },
-                LinearLayout.LayoutParams(-1, dp(40)).apply { setMargins(dp(12), 0, dp(12), dp(14)) },
+                AppleUiComponents.emptyState(
+                    this, "Allow Contacts access", "Search and dial your saved contacts directly.", colors, metrics, "Allow Contacts",
+                ) { requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS) },
             )
             return
         }
         thread(name = "cb-contacts") {
-            val loaded = LinkedHashMap<String, ContactEntry>()
-            try {
-                contentResolver.query(
-                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                    arrayOf(
-                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                        ContactsContract.CommonDataKinds.Phone.NUMBER,
-                    ),
-                    null,
-                    null,
-                    "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
-                )?.use { c ->
-                    while (c.moveToNext() && loaded.size < 400) {
-                        val name = c.getString(0)?.trim().orEmpty()
-                        val raw = c.getString(1)?.trim().orEmpty()
-                        val norm = RemoteCallPolicy.sanitizeDialNumber(raw) ?: continue
-                        if (name.isBlank()) continue
-                        val k = "$name|$norm"
-                        if (!loaded.containsKey(k)) loaded[k] = ContactEntry(name, norm)
-                    }
-                }
-            } catch (_: Throwable) {}
-            allContacts = loaded.values.toList()
-            runOnUiThread { renderContactsList() }
+            allContacts = queryContacts()
+            runOnUiThread {
+                renderContactsList()
+                updateSmartSuggestion()
+            }
         }
+    }
+
+    private fun queryContacts(): List<ContactEntry> {
+        val loaded = LinkedHashMap<String, ContactEntry>()
+        try {
+            contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ),
+                null,
+                null,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
+            )?.use { c ->
+                while (c.moveToNext() && loaded.size < 400) {
+                    val name = c.getString(0)?.trim().orEmpty()
+                    val raw = c.getString(1)?.trim().orEmpty()
+                    val norm = RemoteCallPolicy.sanitizeDialNumber(raw) ?: continue
+                    if (name.isBlank()) continue
+                    val k = "$name|$norm"
+                    if (!loaded.containsKey(k)) loaded[k] = ContactEntry(name, norm)
+                }
+            }
+        } catch (_: Throwable) {}
+        return loaded.values.toList()
     }
 
     private fun renderContactsList() {
         contactsWrap.removeAllViews()
-        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            return
-        }
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return
         val q = contactQuery.trim().lowercase()
         val list = if (q.isEmpty()) allContacts else allContacts.filter {
             it.name.lowercase().contains(q) || it.number.contains(q)
         }
         if (list.isEmpty()) {
-            contactsWrap.addView(TextView(this).apply {
-                text = if (q.isEmpty()) "No saved contacts found" else "No matches for \"$contactQuery\""
-                textSize = 13.5f
-                gravity = Gravity.CENTER
-                setTextColor(colors.textSecondary)
-                setPadding(dp(8), dp(22), dp(8), dp(22))
-            })
+            contactsWrap.addView(
+                AppleUiComponents.emptyState(
+                    this,
+                    if (q.isEmpty()) "No contacts found" else "No matches",
+                    if (q.isEmpty()) "Saved phone contacts will appear here." else "No contacts match \"$contactQuery\".",
+                    colors,
+                    metrics,
+                ),
+            )
             return
         }
         list.take(100).forEachIndexed { idx, entry ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(2), dp(9), dp(2), dp(9))
+                minimumHeight = dp(56)
+                setPadding(dp(2), dp(8), dp(2), dp(8))
                 isClickable = true
                 attachSoftPress()
                 setOnClickListener {
@@ -1069,8 +1315,8 @@ class CallBridgeDialerActivity : Activity() {
                 setTextColor(colors.primary)
                 background = ovalDrawable(colors.primaryTint)
             }
-            row.addView(initial, LinearLayout.LayoutParams(dp(34), dp(34)))
-            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(6), 0) }
+            row.addView(initial, LinearLayout.LayoutParams(dp(38), dp(38)))
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
             col.addView(TextView(this).apply {
                 text = entry.name
                 textSize = 14.5f
@@ -1081,29 +1327,32 @@ class CallBridgeDialerActivity : Activity() {
             })
             col.addView(TextView(this).apply {
                 text = SmartClassifier.formatDisplay(entry.number, ContentType.PHONE)
-                textSize = 11.5f
+                textSize = 12f
                 setTextColor(colors.textSecondary)
             })
             row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(AppleUiComponents.compactIconCircle(this, R.drawable.ic_phone, colors.onPrimary, colors.success, 30) {
+            row.addView(AppleUiComponents.compactIconCircle(this, R.drawable.ic_phone, colors.onPrimary, colors.primary, 36, "Call") {
                 digits.clear(); digits.append(entry.number); updateNumberDisplay()
-                ClipBridgeService.sendRemoteDial(this, entry.number)
-                showLiveCard("Dialing ${entry.name}…", "Sent to ${ClipBridgeService.peerName ?: "SIM phone"}", showEnd = true)
+                if (ClipBridgeService.isConnected && ClipBridgeService.hasTrustedConnectedPeer()) {
+                    ClipBridgeService.sendRemoteDial(this, entry.number)
+                    showLiveCard("Calling ${entry.name}…", "On ${targetPhoneName()}", showEnd = true)
+                } else {
+                    dialLocally(entry.number)
+                }
                 selectTab(DialerTab.KEYPAD)
             })
             contactsWrap.addView(row)
-            if (idx < minOf(list.size, 100) - 1) contactsWrap.addView(AppleUiComponents.divider(this, colors, 44))
+            if (idx < minOf(list.size, 100) - 1) contactsWrap.addView(AppleUiComponents.divider(this, colors, 50))
         }
     }
 
     private fun placeLocalCallDirectly(number: String) {
         val clean = RemoteCallPolicy.sanitizeDialNumber(number) ?: number
-        // CRITICAL: Mark as local/direct so OutgoingCallReceiver NEVER bounces this call to paired device!
         ClipBridgeService.markRemotePlacedCall(clean)
         val uri = Uri.parse("tel:${Uri.encode(clean)}")
         if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), REQ_CALL_PERMS)
-            toast("Grant Phone Call permission to dial from this SIM")
+            toast("Allow Phone permission to dial from this SIM")
             return
         }
         try {
@@ -1119,12 +1368,11 @@ class CallBridgeDialerActivity : Activity() {
             try {
                 startActivity(Intent(Intent.ACTION_CALL, uri))
             } catch (_: Throwable) {
-                toast("Could not place call on this SIM")
+                toast("Could not place call on this phone")
             }
         }
     }
 
-    /** Strictly calls from THIS device's own SIM card — never routes back through remote transfer! */
     private fun dialLocally(number: String) {
         cancelAutoDispatch()
         placeLocalCallDirectly(number)
@@ -1140,9 +1388,8 @@ class CallBridgeDialerActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_DEFAULT_DIALER) {
-            renderDefaultDialerBadge()
-            if (isDefaultDialer()) toast("Clipy Dialer set as Default Phone app!")
+        if (requestCode == REQ_DEFAULT_DIALER && isDefaultDialer()) {
+            toast("Set as your default Phone app!")
         }
     }
 

@@ -91,8 +91,8 @@ class TrustedDevicesActivity : Activity() {
             setPadding(dp(metrics.screenPadH), dp(4), dp(metrics.screenPadH), dp(24))
         }
         content.addView(TextView(this).apply {
-            text = "Trusted Devices"
-            textSize = metrics.titleSp + 5f
+            text = "Paired Devices"
+            textSize = metrics.titleSp
             typeface = AppleUiComponents.MEDIUM
             setTextColor(colors.textPrimary)
         })
@@ -194,7 +194,7 @@ class TrustedDevicesActivity : Activity() {
         actions.add("Rename")
         actions.add("View device details")
         if (dev.trustedStatus != TrustStatus.REVOKED) actions.add("Revoke trust")
-        actions.add("Remove device")
+        actions.add("Forget device")
 
         AlertDialog.Builder(this)
             .setTitle(dev.deviceName)
@@ -224,10 +224,10 @@ class TrustedDevicesActivity : Activity() {
                         ClipBridgeService.disconnectPeer(this, dev.deviceId)
                         Toast.makeText(this, "Trust revoked for ${dev.deviceName}", Toast.LENGTH_SHORT).show()
                     }
-                    "Remove device" -> {
+                    "Forget device" -> {
                         DeviceRegistry.removeDevice(this, dev.deviceId)
                         ClipBridgeService.disconnectPeer(this, dev.deviceId)
-                        Toast.makeText(this, "Removed ${dev.deviceName}", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Forgot ${dev.deviceName}", Toast.LENGTH_SHORT).show()
                     }
                 }
                 renderDevices()

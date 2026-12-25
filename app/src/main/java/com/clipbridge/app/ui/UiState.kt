@@ -18,7 +18,7 @@ enum class HistoryFilter(val label: String) {
     ALL("All"),
     SENT("Sent"),
     RECEIVED("Received"),
-    SENSITIVE("Sensitive"),
+    FAILED("Failed"),
 }
 
 enum class ConnectionPhase {
@@ -37,8 +37,10 @@ data class TransferItemUi(
     val sensitivity: Sensitivity,
     val isOutgoing: Boolean,
     val isIncoming: Boolean,
+    val isFailed: Boolean,
     val isStagedForNfc: Boolean,
     val timeLabel: String,
+    val dateGroup: String, // "Today" | "Yesterday" | "Previous days"
     val statusLabel: String,
 )
 

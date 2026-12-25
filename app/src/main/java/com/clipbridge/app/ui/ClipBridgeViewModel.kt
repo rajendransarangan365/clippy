@@ -10,7 +10,6 @@ import android.os.PowerManager
 import com.clipbridge.app.BridgeProtocol
 import com.clipbridge.app.ClipBridgePrefs
 import com.clipbridge.app.ClipBridgeService
-import com.clipbridge.app.ClipKind
 import com.clipbridge.app.OverlayService
 import com.clipbridge.app.RecentClipStore
 import com.clipbridge.app.RecentItem
@@ -25,11 +24,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 /**
- * State holder separating all ClipBridge business/protocol state from UI views.
+ * State holder separating ClipBridge business/protocol state from UI views.
  * Exposes a single immutable StateFlow<ClipBridgeUiState> observed by MainActivity.
  */
 class ClipBridgeViewModel {
@@ -83,32 +83,32 @@ class ClipBridgeViewModel {
         val connected = ClipBridgeService.isConnected
         val hosting = ClipBridgeService.isHostListening
         val statusMsg = ClipBridgeService.statusText
-        val connecting = !connected && !hosting && (
+        val connecting = !connected && (
             statusMsg.startsWith("Connecting", ignoreCase = true) ||
                 statusMsg.startsWith("Reconnecting", ignoreCase = true)
             )
         val phase = when {
             !btOn -> ConnectionPhase.BT_OFF
             connected -> ConnectionPhase.CONNECTED
-            hosting -> ConnectionPhase.HOSTING
             connecting -> ConnectionPhase.CONNECTING
+            hosting -> ConnectionPhase.HOSTING
             else -> ConnectionPhase.DISCONNECTED
         }
 
         val peersList = ClipBridgeService.connectedPeers.values.toList()
         val detail = when (phase) {
-            ConnectionPhase.BT_OFF -> "Turn on Bluetooth in Settings"
+            ConnectionPhase.BT_OFF -> "Bluetooth is off"
             ConnectionPhase.CONNECTED -> {
                 val enc = peersList.count { it.encrypted }
                 if (peersList.size > 1) "${peersList.size} devices · $enc encrypted"
-                else if (enc > 0) "Encrypted · Protocol v2"
-                else "Connected (legacy v1)"
+                else if (enc > 0) "Encrypted · Local"
+                else "Connected"
             }
-            ConnectionPhase.HOSTING -> "Discoverable · Nearby Share active"
+            ConnectionPhase.HOSTING -> "Searching · Discoverable"
             ConnectionPhase.CONNECTING -> statusMsg
             ConnectionPhase.DISCONNECTED -> {
                 val last = ClipBridgePrefs.getLastDeviceName(ctx)
-                if (!last.isNullOrBlank()) "Last paired: $last" else "Ready to connect"
+                if (!last.isNullOrBlank()) "Offline · Last: $last" else "No connected devices"
             }
         }
 
@@ -198,16 +198,17 @@ class ClipBridgeViewModel {
         return items.filter { ui ->
             val filterOk = when (filter) {
                 HistoryFilter.ALL -> true
-                HistoryFilter.SENT -> ui.isOutgoing
-                HistoryFilter.RECEIVED -> ui.isIncoming
-                HistoryFilter.SENSITIVE -> ui.sensitivity != Sensitivity.NORMAL
+                HistoryFilter.SENT -> ui.isOutgoing && !ui.isFailed
+                HistoryFilter.RECEIVED -> ui.isIncoming && !ui.isFailed
+                HistoryFilter.FAILED -> ui.isFailed
             }
             if (!filterOk) return@filter false
             if (q.isEmpty()) return@filter true
-            ui.displayText.lowercase().contains(q) ||
-                ui.raw.text.lowercase().contains(q) ||
+            val searchableText = if (ui.sensitivity != Sensitivity.NORMAL) "" else ui.raw.text.lowercase()
+            searchableText.contains(q) ||
                 ui.contentType.name.lowercase().contains(q) ||
-                ui.statusLabel.lowercase().contains(q)
+                ui.statusLabel.lowercase().contains(q) ||
+                ui.dateGroup.lowercase().contains(q)
         }
     }
 
@@ -215,7 +216,11 @@ class ClipBridgeViewModel {
         val cls = SmartClassifier.classify(item.text, item.type)
         val display = if (cls.contentType == ContentType.PHONE) SmartClassifier.formatDisplay(item.text, cls.contentType) else item.text
         val isIncoming = item.source == "received" || item.source == "nfc" || item.status == "Received" || item.status == "History only" || item.status == "Tap to copy"
-        val isOutgoing = item.source == "sent" || item.status == "Sent" || item.status == "Delivered" || item.status == "Queued"
+        val isOutgoing = item.source == "sent" || item.source == "manual" || item.source == "dialer" || item.status == "Sent" || item.status == "Delivered" || item.status == "Queued"
+        val isFailed = item.status.contains("fail", ignoreCase = true) ||
+            item.status.contains("block", ignoreCase = true) ||
+            item.status.contains("reject", ignoreCase = true) ||
+            item.status.contains("unauthor", ignoreCase = true)
         return TransferItemUi(
             raw = item,
             displayText = display,
@@ -224,10 +229,24 @@ class ClipBridgeViewModel {
             sensitivity = cls.sensitivity,
             isOutgoing = isOutgoing,
             isIncoming = isIncoming,
+            isFailed = isFailed,
             isStagedForNfc = item.text == stagedText,
             timeLabel = formatRelativeTime(item.timestamp, now),
+            dateGroup = formatDateGroup(item.timestamp, now),
             statusLabel = item.status,
         )
+    }
+
+    private fun formatDateGroup(ts: Long, now: Long): String {
+        val calNow = Calendar.getInstance().apply { timeInMillis = now }
+        val calTs = Calendar.getInstance().apply { timeInMillis = ts }
+        val sameYear = calNow.get(Calendar.YEAR) == calTs.get(Calendar.YEAR)
+        val dayDiff = calNow.get(Calendar.DAY_OF_YEAR) - calTs.get(Calendar.DAY_OF_YEAR)
+        return when {
+            sameYear && dayDiff == 0 -> "Today"
+            sameYear && dayDiff == 1 -> "Yesterday"
+            else -> "Previous days"
+        }
     }
 
     private fun formatRelativeTime(ts: Long, now: Long): String {
@@ -236,7 +255,7 @@ class ClipBridgeViewModel {
             diff < 45_000L -> "Just now"
             diff < 3_600_000L -> "${diff / 60_000L}m ago"
             diff < 86_400_000L -> SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(ts))
-            else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(ts))
+            else -> SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(ts))
         }
     }
 }

@@ -32,3 +32,9 @@
 - `android:allowBackup="false"` prevents automatic cloud backup of device credentials or history.
 - History retention defaults to **Memory Only** (no disk persistence unless explicitly opted in).
 - When persistence is enabled, expired events are pruned automatically according to the user's retention setting (24h / 7d / 30d).
+
+## 5. Redesign & Remote Call Security Updates
+- **ACK-verified Send UX:** The app never displays `"Successfully sent."` until a Protocol v2 `ACK` is received from the destination device (legacy v1 peers show a distinct warning).
+- **Sensitive Content Preview Masking:** OTP, Wi-Fi password, UPI, and bank account items are masked by default in Connect, History, and the Send confirmation dialog with an explicit tap-to-reveal option and warning before sending.
+- **Metadata-only Search & Logging:** History search skips raw text for sensitive items; `RemoteCallTrampolineActivity` and `placeSimCallFromContext` log only exception class names and outcomes, never phone numbers.
+- **Lockscreen Call Gating:** `RemoteCallTrampolineActivity` is non-exported (`android:exported="false"`) and is only launched after `RemoteCallPolicy.evaluateIncomingDial` confirms peer trust, `remote_dial_host` enabled, `CALL_PHONE` permission, and dial-number sanitization.

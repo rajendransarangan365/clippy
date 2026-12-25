@@ -1,5 +1,6 @@
 package com.clipbridge.app
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,7 +21,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
 import android.widget.Toast
+import com.clipbridge.app.ui.RemoteCallTrampolineActivity
 import com.clipbridge.app.core.ConflictAction
 import com.clipbridge.app.core.ConflictResolver
 import com.clipbridge.app.core.ContentType
@@ -82,8 +88,10 @@ class ClipBridgeService : Service() {
         const val ACTION_SEND_CALL_ACTION = "com.clipbridge.app.ACTION_SEND_CALL_ACTION"
         const val ACTION_MARK_TRUSTED = "com.clipbridge.app.ACTION_MARK_TRUSTED"
         const val ACTION_BROADCAST_PROFILE = "com.clipbridge.app.ACTION_BROADCAST_PROFILE"
+        const val ACTION_REPORT_TRAMPOLINE_RESULT = "com.clipbridge.app.ACTION_REPORT_TRAMPOLINE_RESULT"
         const val ACTION_STOP_SERVICE = "com.clipbridge.app.ACTION_STOP_SERVICE"
         private const val NOTIF_ID_REMOTE_CALL = 3099
+        private const val NOTIF_ID_REMOTE_PLACE_FALLBACK = 3100
 
         const val EXTRA_DEVICE_ADDRESS = "device_address"
         const val EXTRA_PEER_ID = "peer_device_id"
@@ -92,6 +100,8 @@ class ClipBridgeService : Service() {
         const val EXTRA_TYPE = "type"
         const val EXTRA_TARGETS = "target_device_ids"
         const val EXTRA_EVENT_ID = "event_id"
+        const val EXTRA_TRANSFER_ID = "transfer_id"
+        const val EXTRA_CALL_OK = "call_ok"
         const val EXTRA_IS_AUTO = "is_auto"
         const val EXTRA_ALLOW_REPAIR = "allow_repair"
 
@@ -109,8 +119,87 @@ class ClipBridgeService : Service() {
             private set
         @Volatile var lastDialActive: Boolean = false
             private set
+        @Volatile var lastDialEndedAtMs: Long = 0L
+            private set
         @Volatile private var dialUiListener: (() -> Unit)? = null
+        @Volatile private var transferAckListener: ((eventId: String, status: String) -> Unit)? = null
         private val recentRemotePlaced = ConcurrentHashMap<String, Long>()
+
+        fun clearDialStatus() {
+            lastDialStatus = ""
+            lastDialNumber = ""
+            lastDialActive = false
+            lastDialEndedAtMs = 0L
+            notifyDialUi()
+        }
+
+        fun setTransferAckListener(listener: ((eventId: String, status: String) -> Unit)?) {
+            transferAckListener = listener
+        }
+
+        private fun notifyTransferAck(eventId: String, status: String) {
+            Handler(Looper.getMainLooper()).post { transferAckListener?.invoke(eventId, status) }
+        }
+
+        /**
+         * Places a real cellular SIM call using the caller's Context (Activity preferred when locked
+         * so Android 14–17 / Vivo OriginOS lockscreen policies allow the call).
+         * Never logs the raw phone number.
+         */
+        fun placeSimCallFromContext(ctx: Context, number: String): Boolean {
+            val uri = Uri.parse("tel:${Uri.encode(number)}")
+            val simSlot = ClipBridgePrefs.getRemoteDialSimSlot(ctx)
+            try {
+                if (Build.VERSION.SDK_INT >= 23) {
+                    val tm = ctx.getSystemService(Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
+                    val extras = android.os.Bundle()
+                    if (simSlot >= 0 &&
+                        ctx.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        try {
+                            val accounts = tm?.callCapablePhoneAccounts.orEmpty()
+                            accounts.getOrNull(simSlot)?.let { acct ->
+                                extras.putParcelable(android.telecom.TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, acct)
+                            }
+                        } catch (_: SecurityException) {}
+                    }
+                    if (tm != null &&
+                        ctx.checkSelfPermission(android.Manifest.permission.CALL_PHONE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        tm.placeCall(uri, extras)
+                        addLog("SIM call invoked via TelecomManager")
+                        return true
+                    }
+                }
+            } catch (e: Throwable) {
+                addLog("TelecomManager.placeCall failed (${e.javaClass.simpleName}); trying ACTION_CALL")
+            }
+            return try {
+                val i = Intent(Intent.ACTION_CALL, uri).apply {
+                    if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(i)
+                addLog("SIM call invoked via ACTION_CALL")
+                true
+            } catch (e: Throwable) {
+                addLog("ACTION_CALL failed (${e.javaClass.simpleName})")
+                false
+            }
+        }
+
+        fun reportTrampolineCallResult(ctx: Context, peerAddr: String, transferId: String, ok: Boolean) {
+            try {
+                startCompat(
+                    ctx,
+                    Intent(ctx, ClipBridgeService::class.java).apply {
+                        action = ACTION_REPORT_TRAMPOLINE_RESULT
+                        putExtra(EXTRA_DEVICE_ADDRESS, peerAddr)
+                        putExtra(EXTRA_TRANSFER_ID, transferId)
+                        putExtra(EXTRA_CALL_OK, ok)
+                    },
+                )
+            } catch (_: Throwable) {}
+        }
 
         /**
          * Loop-prevention guard (fixes A -> B -> A ping-pong when both phones have
@@ -369,6 +458,14 @@ class ClipBridgeService : Service() {
     private val activeClientLoops = ConcurrentHashMap<String, Boolean>()
     private val allowRepairAddresses = ConcurrentHashMap<String, Boolean>()
     private var bleAdvertiser: com.clipbridge.app.transport.BleDiscovery? = null
+    private var telephonyManager: TelephonyManager? = null
+    private var telephonyCallback: Any? = null
+    @Suppress("DEPRECATION")
+    private var legacyPhoneListener: PhoneStateListener? = null
+    @Volatile private var lastTelephonyState: Int = TelephonyManager.CALL_STATE_IDLE
+    @Volatile private var lastBroadcastCallState: String = ""
+    @Volatile private var lastBroadcastCallStateMs: Long = 0L
+    @Volatile private var screenWakeLock: PowerManager.WakeLock? = null
 
     @Volatile private var serverSocket: BluetoothServerSocket? = null
     @Volatile private var running = true
@@ -426,6 +523,7 @@ class ClipBridgeService : Service() {
         createNotificationChannels()
         startForegroundCompat("ClipBridge ready")
         clipboard.addPrimaryClipChangedListener(clipListener)
+        registerCallStateObserver()
         addLog("Multi-device bridge service started (v2 protocol).")
     }
 
@@ -533,6 +631,19 @@ class ClipBridgeService : Service() {
                     refreshAggregateState()
                 }
             }
+            ACTION_REPORT_TRAMPOLINE_RESULT -> {
+                val addr = intent.getStringExtra(EXTRA_DEVICE_ADDRESS).orEmpty()
+                val transferId = intent.getStringExtra(EXTRA_TRANSFER_ID).orEmpty()
+                val ok = intent.getBooleanExtra(EXTRA_CALL_OK, false)
+                val session = sessions[addr] ?: sessions.values.firstOrNull { it.trustStatus == TrustStatus.TRUSTED }
+                if (session != null && transferId.isNotBlank()) {
+                    sendDialStatus(session, transferId, if (ok) "DIALING" else "LOCKED_BLOCKED")
+                }
+                addLog("Lockscreen remote call ${if (ok) "placed" else "blocked"}")
+                if (ok) {
+                    mainHandler.post { Toast.makeText(this, "Calling via SIM…", Toast.LENGTH_SHORT).show() }
+                }
+            }
             ACTION_STOP_SERVICE -> {
                 running = false
                 closeAllConnections(clearIntent = true)
@@ -544,11 +655,140 @@ class ClipBridgeService : Service() {
 
     override fun onDestroy() {
         running = false
+        unregisterCallStateObserver()
+        releaseScreenWakeLock()
         try { clipboard.removePrimaryClipChangedListener(clipListener) } catch (_: Exception) {}
         closeAllConnections(clearIntent = true)
         sendExecutor.shutdownNow()
         addLog("Bridge service stopped.")
         super.onDestroy()
+    }
+
+    /**
+     * Universal call-state monitor that works even when Clipy Dialer is NOT the Default Phone App
+     * (fixes Vivo X300 stock dialer never notifying Moto Z2 when a call becomes active or ends!).
+     */
+    private fun registerCallStateObserver() {
+        try {
+            if (Build.VERSION.SDK_INT >= 23 &&
+                checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+            val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return
+            telephonyManager = tm
+            if (Build.VERSION.SDK_INT >= 31) {
+                val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                    override fun onCallStateChanged(state: Int) {
+                        handleSystemCallStateChange(state)
+                    }
+                }
+                tm.registerTelephonyCallback(mainExecutor, cb)
+                telephonyCallback = cb
+            } else {
+                @Suppress("DEPRECATION")
+                val listener = object : PhoneStateListener() {
+                    @Deprecated("Deprecated in Java")
+                    override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                        handleSystemCallStateChange(state)
+                    }
+                }
+                @Suppress("DEPRECATION")
+                tm.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
+                legacyPhoneListener = listener
+            }
+        } catch (e: Throwable) {
+            addLog("Call state monitor unavailable (${e.javaClass.simpleName})")
+        }
+    }
+
+    private fun unregisterCallStateObserver() {
+        try {
+            val tm = telephonyManager ?: return
+            if (Build.VERSION.SDK_INT >= 31) {
+                (telephonyCallback as? TelephonyCallback)?.let { tm.unregisterTelephonyCallback(it) }
+                telephonyCallback = null
+            } else {
+                @Suppress("DEPRECATION")
+                legacyPhoneListener?.let { tm.listen(it, PhoneStateListener.LISTEN_NONE) }
+                legacyPhoneListener = null
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun handleSystemCallStateChange(state: Int) {
+        val prev = lastTelephonyState
+        lastTelephonyState = state
+        when (state) {
+            TelephonyManager.CALL_STATE_OFFHOOK -> {
+                if (prev != TelephonyManager.CALL_STATE_OFFHOOK) {
+                    emitCallStateToTrustedPeers("ACTIVE")
+                }
+            }
+            TelephonyManager.CALL_STATE_IDLE -> {
+                if (prev == TelephonyManager.CALL_STATE_OFFHOOK || prev == TelephonyManager.CALL_STATE_RINGING) {
+                    emitCallStateToTrustedPeers("ENDED")
+                    lastDialActive = false
+                    lastDialStatus = "Call ended"
+                    lastDialEndedAtMs = System.currentTimeMillis()
+                    clearRemoteIncomingNotification()
+                    try {
+                        (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(NOTIF_ID_REMOTE_PLACE_FALLBACK)
+                    } catch (_: Throwable) {}
+                    notifyDialUi()
+                    notifyUi()
+                }
+            }
+        }
+    }
+
+    private fun emitCallStateToTrustedPeers(state: String) {
+        val now = System.currentTimeMillis()
+        if (state == lastBroadcastCallState && (now - lastBroadcastCallStateMs) < 1200L) return
+        lastBroadcastCallState = state
+        lastBroadcastCallStateMs = now
+        val me = DeviceIdentity.get(this)
+        val trusted = sessions.values.filter { it.trustStatus == TrustStatus.TRUSTED }
+        if (trusted.isEmpty()) return
+        trusted.forEach { s ->
+            sendFrameRaw(
+                s,
+                ProtocolFrame(
+                    version = BridgeProtocol.PROTOCOL_VERSION_V2,
+                    kind = FrameKind.INCOMING_CALL,
+                    senderDeviceId = me.deviceId,
+                    recipientDeviceId = s.peerDeviceId,
+                    ackStatus = state,
+                ),
+            )
+            if (state == "ENDED") {
+                sendDialStatus(s, UUID.randomUUID().toString(), "ENDED")
+            }
+        }
+        addLog("Call state synced → $state")
+    }
+
+    private fun wakeScreenForRemoteCall() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            if (pm.isInteractive) return
+            releaseScreenWakeLock()
+            @Suppress("DEPRECATION")
+            val wl = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                "clipbridge:remote_call_wake",
+            )
+            wl.setReferenceCounted(false)
+            wl.acquire(5_000L)
+            screenWakeLock = wl
+        } catch (_: Throwable) {}
+    }
+
+    private fun releaseScreenWakeLock() {
+        try {
+            screenWakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Throwable) {}
+        screenWakeLock = null
     }
 
     private fun startForegroundCompat(text: String) {
@@ -987,12 +1227,14 @@ class ClipBridgeService : Service() {
 
     private fun handleAck(frame: ProtocolFrame) {
         if (frame.ackFor.isBlank()) return
+        val status = frame.ackStatus.ifBlank { "OK" }
         try { LocalDatabase.get(this).markTransferCompleted(frame.ackFor, "Delivered") } catch (_: Throwable) {}
         val eventId = transferToEventId.remove(frame.ackFor)
         if (eventId != null) {
-            RecentClipStore.updateStatusByEventId(eventId, "Delivered")
+            RecentClipStore.updateStatusByEventId(eventId, if (status == "REJECTED" || status == "UNAUTHORIZED") "Failed" else "Delivered")
+            notifyTransferAck(eventId, status)
         }
-        addLog("ACK received (${frame.ackFor.take(6)}… → ${frame.ackStatus.ifBlank { "OK" }})")
+        addLog("ACK received (${frame.ackFor.take(6)}… → $status)")
         notifyUi()
     }
 
@@ -1177,6 +1419,21 @@ class ClipBridgeService : Service() {
                 }
                 // Mark as remote-placed BEFORE calling placeCall so OutgoingCallReceiver NEVER loops it back!
                 markRemotePlacedCall(clean)
+                val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val isLockedOrOff = (km?.isKeyguardLocked == true) || (pm?.isInteractive == false)
+                if (isLockedOrOff) {
+                    wakeScreenForRemoteCall()
+                    try {
+                        // Launch over-lockscreen Activity so Android 14–17 / Vivo OriginOS allows placing the call.
+                        RemoteCallTrampolineActivity.launch(this, clean, frame.transferId, session.btAddress, session.peerName)
+                        addLog("Launching lockscreen trampoline for remote call from ${session.peerName}")
+                        sendDialStatus(session, frame.transferId, "DIALING")
+                        return
+                    } catch (e: Throwable) {
+                        addLog("Trampoline launch failed (${e.javaClass.simpleName}); attempting direct placeCall")
+                    }
+                }
                 val ok = placeSimCall(clean)
                 sendDialStatus(session, frame.transferId, if (ok) "DIALING" else "FAILED")
                 addLog("Remote SIM call ${if (ok) "placed" else "failed"} for ${session.peerName} (len=${clean.length})")
@@ -1184,6 +1441,8 @@ class ClipBridgeService : Service() {
                     mainHandler.post {
                         Toast.makeText(this, "Calling via SIM for ${session.peerName}", Toast.LENGTH_SHORT).show()
                     }
+                } else if (isLockedOrOff) {
+                    showRemoteCallFallbackNotification(clean, session.peerName)
                 }
             }
         }
@@ -1192,62 +1451,68 @@ class ClipBridgeService : Service() {
     private fun handleIncomingDialStatus(session: PeerSession, frame: ProtocolFrame) {
         val status = frame.ackStatus
         lastDialStatus = when (status) {
-            "DIALING" -> "Calling on ${session.peerName}'s SIM…"
+            "DIALING" -> "Calling on ${session.peerName}…"
+            "ACTIVE" -> "Call active on ${session.peerName}"
             "ENDED" -> "Call ended on ${session.peerName}"
-            "DISABLED" -> "Open Clipy Dialer → ⚙ Settings on ${session.peerName} and enable 'Allow Remote SIM Calls'"
-            "NO_PERMISSION", "END_NO_PERM" -> "Grant Phone Call permission on ${session.peerName}"
+            "DISABLED" -> "Open ClipBridge → Calls on ${session.peerName} and turn on 'Make calls from this phone'"
+            "NO_PERMISSION", "END_NO_PERM" -> "Allow Phone permission on ${session.peerName}"
             "UNAUTHORIZED" -> "Approve trust on ${session.peerName} first"
             "INVALID_NUMBER" -> "Number cannot be dialed"
             "NO_SIM" -> "No SIM card inserted in ${session.peerName}"
-            "END_OEM_BLOCKED", "END_UNSUPPORTED" -> "Android blocked remote hang-up on ${session.peerName} — hang up on that phone"
-            else -> "Remote call status: $status"
+            "LOCKED_BLOCKED" -> "${session.peerName} is locked and blocked placing the call. Unlock once or allow lockscreen notifications."
+            "END_OEM_BLOCKED", "END_UNSUPPORTED" -> "Android blocked ending the call on ${session.peerName} — hang up on that phone"
+            else -> "Call status: $status"
         }
-        lastDialActive = (status == "DIALING")
+        val wasActive = lastDialActive
+        lastDialActive = (status == "DIALING" || status == "ACTIVE")
+        if (status == "ENDED" || (!lastDialActive && wasActive)) {
+            lastDialEndedAtMs = System.currentTimeMillis()
+            clearRemoteIncomingNotification()
+        }
         addLog("Remote dial status from ${session.peerName}: $status")
         notifyDialUi()
+        notifyUi()
     }
 
     private fun handleIncomingDialEnd(session: PeerSession, frame: ProtocolFrame) {
         val senderId = frame.senderDeviceId.ifBlank { session.peerDeviceId }
         if (!DeviceRegistry.isTrusted(this, senderId) || !ClipBridgePrefs.isRemoteDialHostEnabled(this)) return
         val status = endSimCallStatus()
+        if (status == "ENDED") {
+            lastDialActive = false
+            lastDialStatus = "Call ended"
+            lastDialEndedAtMs = System.currentTimeMillis()
+            clearRemoteIncomingNotification()
+            notifyDialUi()
+            emitCallStateToTrustedPeers("ENDED")
+        }
         sendDialStatus(session, frame.transferId, status)
     }
 
-    private fun placeSimCall(number: String): Boolean {
-        val uri = Uri.parse("tel:${Uri.encode(number)}")
-        return try {
-            if (Build.VERSION.SDK_INT >= 23) {
-                val tm = getSystemService(Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
-                val extras = android.os.Bundle()
-                val simSlot = ClipBridgePrefs.getRemoteDialSimSlot(this)
-                if (simSlot >= 0 &&
-                    checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                ) {
-                    try {
-                        val accounts = tm?.callCapablePhoneAccounts.orEmpty()
-                        accounts.getOrNull(simSlot)?.let { acct ->
-                            extras.putParcelable(android.telecom.TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, acct)
-                        }
-                    } catch (_: SecurityException) {}
-                }
-                if (tm != null &&
-                    checkSelfPermission(android.Manifest.permission.CALL_PHONE) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                ) {
-                    tm.placeCall(uri, extras)
-                    return true
-                }
-            }
-            startActivity(Intent(Intent.ACTION_CALL, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-            true
-        } catch (_: Throwable) {
-            try {
-                startActivity(Intent(Intent.ACTION_CALL, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-                true
-            } catch (_: Throwable) {
-                false
-            }
+    private fun placeSimCall(number: String): Boolean = placeSimCallFromContext(this, number)
+
+    private fun showRemoteCallFallbackNotification(number: String, peerName: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(number)}")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        val callPending = PendingIntent.getActivity(this, 49, callIntent, pendingFlags())
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_RECEIVED)
+        } else {
+            @Suppress("DEPRECATION") Notification.Builder(this)
+        }
+        builder
+            .setSmallIcon(R.drawable.ic_phone)
+            .setContentTitle("Call requested by $peerName")
+            .setContentText("Tap to place call")
+            .setCategory(Notification.CATEGORY_CALL)
+            .setAutoCancel(true)
+            .setContentIntent(callPending)
+            .setFullScreenIntent(callPending, true)
+        try {
+            nm.notify(NOTIF_ID_REMOTE_PLACE_FALLBACK, builder.build())
+        } catch (_: Throwable) {}
     }
 
     private fun handleRemoteIncomingCall(session: PeerSession, frame: ProtocolFrame) {
@@ -1262,7 +1527,21 @@ class ClipBridgeService : Service() {
                 showRemoteIncomingNotification(session.peerDeviceId, session.peerName, caller, sub)
                 addLog("Remote incoming call alert from ${session.peerName}")
             }
-            "ACTIVE", "ENDED" -> clearRemoteIncomingNotification()
+            "ACTIVE" -> {
+                clearRemoteIncomingNotification()
+                lastDialActive = true
+                lastDialStatus = "Call active on ${session.peerName}"
+                notifyDialUi()
+                notifyUi()
+            }
+            "ENDED" -> {
+                clearRemoteIncomingNotification()
+                lastDialActive = false
+                lastDialStatus = "Call ended on ${session.peerName}"
+                lastDialEndedAtMs = System.currentTimeMillis()
+                notifyDialUi()
+                notifyUi()
+            }
         }
     }
 

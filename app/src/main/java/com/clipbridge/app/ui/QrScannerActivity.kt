@@ -157,7 +157,7 @@ class QrScannerActivity : Activity() {
         private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
-            color = Color.parseColor("#0A84FF")
+            color = Color.parseColor("#3987F6")
         }
         private val frameRect = RectF()
         private val holePath = Path()

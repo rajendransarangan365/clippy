@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="clipy_bg">#F5F5F7</color>
+    <color name="clipy_bg">#F5F7FB</color>
     <color name="clipy_surface">#FFFFFF</color>
-    <color name="clipy_primary">#007AFF</color>
-    <color name="clipy_splash_icon_bg">#007AFF</color>
+    <color name="clipy_primary">#1769D2</color>
+    <color name="clipy_splash_icon_bg">#1769D2</color>
+    <color name="cb_switch_off">#CBD4E1</color>
 </resources>

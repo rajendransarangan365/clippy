@@ -1,7 +1,6 @@
 package com.clipbridge.app.ui
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.os.Build
 import android.text.TextUtils
@@ -13,9 +12,8 @@ import android.widget.Switch
 import android.widget.TextView
 
 /**
- * Reusable Apple-inspired UI builders:
- * inset-grouped cards, hairline dividers, primary/secondary pill buttons with soft press feedback,
- * monochrome icon badges, and iOS-Settings-style rows.
+ * Reusable ClipBridge design-system components.
+ * Restrained styling: 8dp grid, 16–20dp radii, hairline dividers, accessible touch targets.
  */
 object AppleUiComponents {
 
@@ -24,26 +22,67 @@ object AppleUiComponents {
 
     fun sectionLabel(ctx: Context, text: String, colors: AppColors, m: LayoutMetrics): TextView =
         TextView(ctx).apply {
-            this.text = text.uppercase()
-            textSize = m.sectionHeaderSp
+            this.text = text
+            textSize = if (m.isCompact) 15f else 17f
             typeface = MEDIUM
-            if (Build.VERSION.SDK_INT >= 21) letterSpacing = 0.06f
-            setTextColor(colors.textSecondary)
-            setPadding(ctx.dp(12), 0, ctx.dp(12), ctx.dp(if (m.isCompact) 4 else 6))
+            setTextColor(colors.textPrimary)
+            setPadding(ctx.dp(2), 0, ctx.dp(2), ctx.dp(8))
         }
 
-    fun groupedCard(ctx: Context, colors: AppColors, m: LayoutMetrics, padH: Int = m.cardPadH, padV: Int = m.cardPadV): LinearLayout =
-        LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(ctx.dp(padH), ctx.dp(padV), ctx.dp(padH), ctx.dp(padV))
-            background = roundedRect(
-                fillColor = colors.surface,
-                radiusPx = ctx.dpF(m.cardRadius.toFloat()),
-                strokeColor = if (colors.isDark) colors.divider else null,
-                strokeWidthPx = if (colors.isDark) 1 else 0,
+    fun sectionHeaderRow(
+        ctx: Context,
+        title: String,
+        actionLabel: String?,
+        colors: AppColors,
+        m: LayoutMetrics,
+        onAction: (() -> Unit)? = null,
+    ): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(ctx.dp(2), 0, ctx.dp(2), ctx.dp(8))
+        addView(
+            TextView(ctx).apply {
+                text = title
+                textSize = if (m.isCompact) 16f else 18f
+                typeface = MEDIUM
+                setTextColor(colors.textPrimary)
+            },
+            LinearLayout.LayoutParams(0, -2, 1f),
+        )
+        if (!actionLabel.isNullOrBlank() && onAction != null) {
+            addView(
+                TextView(ctx).apply {
+                    text = actionLabel
+                    textSize = 13.5f
+                    typeface = MEDIUM
+                    setTextColor(colors.primary)
+                    setPadding(ctx.dp(8), ctx.dp(4), ctx.dp(2), ctx.dp(4))
+                    isClickable = true
+                    isFocusable = true
+                    attachSoftPress()
+                    setOnClickListener { onAction() }
+                },
             )
-            if (!colors.isDark) applyElevation(this, ctx.dpF(0.6f))
         }
+    }
+
+    fun groupedCard(
+        ctx: Context,
+        colors: AppColors,
+        m: LayoutMetrics,
+        padH: Int = m.cardPadH,
+        padV: Int = m.cardPadV,
+    ): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(ctx.dp(padH), ctx.dp(padV), ctx.dp(padH), ctx.dp(padV))
+        background = roundedRect(
+            fillColor = colors.surface,
+            radiusPx = ctx.dpF(m.cardRadius.toFloat()),
+            strokeColor = if (colors.isDark) colors.divider else colors.divider,
+            strokeWidthPx = 1,
+        )
+        if (!colors.isDark) applyElevation(this, ctx.dpF(0.4f))
+    }
 
     fun divider(ctx: Context, colors: AppColors, insetStartDp: Int = 0): View =
         View(ctx).apply {
@@ -52,6 +91,34 @@ object AppleUiComponents {
                 if (insetStartDp > 0) leftMargin = ctx.dp(insetStartDp)
             }
         }
+
+    fun statusPill(
+        ctx: Context,
+        label: String,
+        dotColor: Int,
+        bgColor: Int,
+        textColor: Int = dotColor,
+    ): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = roundedRect(bgColor, ctx.dpF(99f))
+        setPadding(ctx.dp(10), ctx.dp(4), ctx.dp(10), ctx.dp(4))
+        contentDescription = label
+        addView(
+            View(ctx).apply { background = ovalDrawable(dotColor) },
+            LinearLayout.LayoutParams(ctx.dp(7), ctx.dp(7)).apply { rightMargin = ctx.dp(6) },
+        )
+        addView(
+            TextView(ctx).apply {
+                text = label
+                textSize = 12f
+                typeface = MEDIUM
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(textColor)
+            },
+        )
+    }
 
     fun primaryButton(
         ctx: Context,
@@ -68,8 +135,9 @@ object AppleUiComponents {
         gravity = Gravity.CENTER
         isClickable = true
         isFocusable = true
-        setPadding(ctx.dp(14), 0, ctx.dp(14), 0)
-        background = roundedRect(fillColor, ctx.dpF(12f))
+        contentDescription = label
+        setPadding(ctx.dp(16), 0, ctx.dp(16), 0)
+        background = roundedRect(fillColor, ctx.dpF(14f))
         layoutParams = LinearLayout.LayoutParams(-1, ctx.dp(heightDp))
         if (iconRes != null) {
             addView(
@@ -77,7 +145,7 @@ object AppleUiComponents {
                     setImageResource(iconRes)
                     setColorFilter(textColor)
                 },
-                LinearLayout.LayoutParams(ctx.dp(17), ctx.dp(17)).apply { rightMargin = ctx.dp(6) },
+                LinearLayout.LayoutParams(ctx.dp(17), ctx.dp(17)).apply { rightMargin = ctx.dp(7) },
             )
         }
         addView(
@@ -102,7 +170,7 @@ object AppleUiComponents {
         iconRes: Int? = null,
         heightDp: Int = m.buttonHeight,
         tintColor: Int = colors.primary,
-        bgColor: Int = colors.primaryTint,
+        bgColor: Int = colors.surfaceSecondary,
         onClick: () -> Unit,
     ): LinearLayout = primaryButton(
         ctx = ctx,
@@ -117,13 +185,35 @@ object AppleUiComponents {
     )
 
     fun styleSwitch(sw: Switch, colors: AppColors) {
-        if (Build.VERSION.SDK_INT >= 23) {
-            val states = arrayOf(
+        val ctx = sw.context
+        if (Build.VERSION.SDK_INT >= 21) {
+            sw.splitTrack = false
+        }
+        sw.thumbTextPadding = 0
+        sw.switchMinWidth = ctx.dp(48)
+        val track = android.graphics.drawable.StateListDrawable().apply {
+            addState(
                 intArrayOf(android.R.attr.state_checked),
-                intArrayOf(-android.R.attr.state_checked),
+                roundedRect(colors.primary, ctx.dpF(14f)).apply {
+                    setSize(ctx.dp(48), ctx.dp(28))
+                },
             )
-            sw.trackTintList = ColorStateList(states, intArrayOf(colors.success, colors.switchOffTrack))
-            sw.thumbTintList = ColorStateList(states, intArrayOf(colors.switchThumb, colors.switchThumb))
+            addState(
+                intArrayOf(),
+                roundedRect(
+                    if (colors.isDark) colors.divider else android.graphics.Color.parseColor("#CBD4E1"),
+                    ctx.dpF(14f),
+                ).apply {
+                    setSize(ctx.dp(48), ctx.dp(28))
+                },
+            )
+        }
+        val thumb = ctx.getDrawable(com.clipbridge.app.R.drawable.cb_switch_thumb)
+        sw.trackDrawable = track
+        if (thumb != null) sw.thumbDrawable = thumb
+        if (Build.VERSION.SDK_INT >= 23) {
+            sw.trackTintList = null
+            sw.thumbTintList = null
         }
         sw.setTextColor(colors.textPrimary)
     }
@@ -133,11 +223,11 @@ object AppleUiComponents {
         iconRes: Int,
         tintColor: Int,
         bgColor: Int,
-        sizeDp: Int = 30,
-        iconDp: Int = 16,
+        sizeDp: Int = 34,
+        iconDp: Int = 18,
     ): LinearLayout = LinearLayout(ctx).apply {
         gravity = Gravity.CENTER
-        background = roundedRect(bgColor, ctx.dpF(sizeDp * 0.28f))
+        background = roundedRect(bgColor, ctx.dpF(10f))
         addView(
             ImageView(ctx).apply {
                 setImageResource(iconRes)
@@ -145,6 +235,40 @@ object AppleUiComponents {
             },
             LinearLayout.LayoutParams(ctx.dp(iconDp), ctx.dp(iconDp)),
         )
+    }
+
+    fun emptyState(
+        ctx: Context,
+        title: String,
+        subtitle: String,
+        colors: AppColors,
+        m: LayoutMetrics,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
+    ): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        setPadding(ctx.dp(16), ctx.dp(24), ctx.dp(16), ctx.dp(24))
+        addView(TextView(ctx).apply {
+            text = title
+            textSize = 15.5f
+            typeface = MEDIUM
+            gravity = Gravity.CENTER
+            setTextColor(colors.textPrimary)
+        })
+        addView(TextView(ctx).apply {
+            text = subtitle
+            textSize = m.captionSp + 0.5f
+            gravity = Gravity.CENTER
+            setTextColor(colors.textSecondary)
+            setPadding(0, ctx.dp(4), 0, if (actionLabel != null) ctx.dp(14) else 0)
+        })
+        if (actionLabel != null && onAction != null) {
+            addView(
+                secondaryButton(ctx, actionLabel, colors, m, heightDp = 40, onClick = onAction),
+                LinearLayout.LayoutParams(-2, ctx.dp(40)),
+            )
+        }
     }
 
     data class SettingsToggleRow(val root: LinearLayout, val toggle: Switch, val titleView: TextView)
@@ -161,7 +285,8 @@ object AppleUiComponents {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, ctx.dp(if (m.isCompact) 8 else 11), 0, ctx.dp(if (m.isCompact) 8 else 11))
+            minimumHeight = ctx.dp(52)
+            setPadding(0, ctx.dp(10), 0, ctx.dp(10))
         }
         val textCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val tvTitle = TextView(ctx).apply {
@@ -176,16 +301,17 @@ object AppleUiComponents {
                 text = subtitle
                 textSize = m.captionSp
                 setTextColor(colors.textSecondary)
-                setPadding(0, ctx.dp(1), 0, 0)
+                setPadding(0, ctx.dp(2), 0, 0)
             })
         }
         val sw = Switch(ctx).apply {
             isChecked = checked
             showText = false
+            contentDescription = title
             styleSwitch(this, colors)
             setOnCheckedChangeListener { _, isChecked -> onChanged(isChecked) }
         }
-        row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = ctx.dp(10) })
+        row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = ctx.dp(12) })
         row.addView(sw, LinearLayout.LayoutParams(-2, -2))
         row.setOnClickListener { sw.toggle() }
         return SettingsToggleRow(row, sw, tvTitle)
@@ -207,13 +333,15 @@ object AppleUiComponents {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, ctx.dp(if (m.isCompact) 9 else 12), 0, ctx.dp(if (m.isCompact) 9 else 12))
+            minimumHeight = ctx.dp(52)
+            setPadding(0, ctx.dp(10), 0, ctx.dp(10))
             isClickable = true
             isFocusable = true
+            contentDescription = "$title. $subtitle"
             attachSoftPress()
             setOnClickListener { onClick() }
         }
-        val badge = iconBadge(ctx, iconRes, iconTint, iconBg, sizeDp = 30, iconDp = 16)
+        val badge = iconBadge(ctx, iconRes, iconTint, iconBg, sizeDp = 34, iconDp = 17)
         val col = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(ctx.dp(12), 0, ctx.dp(8), 0)
@@ -227,6 +355,7 @@ object AppleUiComponents {
             text = subtitle
             textSize = m.captionSp
             setTextColor(colors.textSecondary)
+            setPadding(0, ctx.dp(1), 0, 0)
         }
         col.addView(sub)
         val chevron = TextView(ctx).apply {
@@ -234,7 +363,7 @@ object AppleUiComponents {
             textSize = 20f
             setTextColor(colors.textTertiary)
         }
-        row.addView(badge, LinearLayout.LayoutParams(ctx.dp(30), ctx.dp(30)))
+        row.addView(badge, LinearLayout.LayoutParams(ctx.dp(34), ctx.dp(34)))
         row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(chevron)
         return SettingsActionRow(row, sub)
@@ -245,19 +374,21 @@ object AppleUiComponents {
         iconRes: Int,
         tintColor: Int,
         bgColor: Int,
-        sizeDp: Int = 32,
+        sizeDp: Int = 36,
+        contentDesc: String? = null,
         onClick: () -> Unit,
     ): LinearLayout = LinearLayout(ctx).apply {
         gravity = Gravity.CENTER
-        background = ovalDrawable(bgColor)
+        background = roundedRect(bgColor, ctx.dpF(10f))
         isClickable = true
         isFocusable = true
+        if (contentDesc != null) contentDescription = contentDesc
         addView(
             ImageView(ctx).apply {
                 setImageResource(iconRes)
                 setColorFilter(tintColor)
             },
-            LinearLayout.LayoutParams(ctx.dp(16), ctx.dp(16)),
+            LinearLayout.LayoutParams(ctx.dp(18), ctx.dp(18)),
         )
         attachSoftPress()
         setOnClickListener { onClick() }
